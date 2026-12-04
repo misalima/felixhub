@@ -3,10 +3,15 @@ import { getExamById, updateExam, deleteExam } from '@/services/server/examServi
 import { verifyApiAuth } from '@/lib/authServer';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ examId: string }> }
 ) {
   try {
+    const isAuth = await verifyApiAuth(req);
+    if (!isAuth) {
+      return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
+    }
+
     const { examId } = await params;
     const data = await getExamById(examId);
     return NextResponse.json(data);

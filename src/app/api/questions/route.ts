@@ -4,8 +4,13 @@ import { verifyApiAuth } from '@/lib/authServer';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  
+
   try {
+    const isAuth = await verifyApiAuth(req);
+    if (!isAuth) {
+      return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
+    }
+
     const data = await getQuestions({
       area: searchParams.get('area'),
       subject: searchParams.get('subject'),

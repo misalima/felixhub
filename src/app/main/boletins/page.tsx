@@ -1,7 +1,6 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Image from "next/image";
-import { supabase } from "@/lib/supabaseClient";
 
 interface Student {
   id: string;
@@ -9,41 +8,14 @@ interface Student {
 }
 
 export default function ReportCardsPage() {
-  const [classes, setClasses] = useState<string[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
+  const [classes] = useState<string[]>([]);
+  const [students] = useState<Student[]>([]);
 
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [birthDateDisplay, setBirthDateDisplay] = useState(""); // Para o input com máscara (DD/MM/AAAA)
   const [_loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    async function getClasses() {
-      const { data } = await supabase.from("alunos_boletins").select("turma");
-      const uniqueTurmas = Array.from(new Set(data?.map((d) => d.turma)));
-      setClasses(uniqueTurmas.sort());
-    }
-    getClasses();
-  }, []);
-
-  useEffect(() => {
-    if (!selectedClass) {
-      setStudents([]);
-      return;
-    }
-    async function getStudents() {
-      const { data } = await supabase
-        .from("alunos_boletins")
-        .select("id, nome_completo")
-        .eq("turma", selectedClass)
-        .order("nome_completo");
-      setStudents(data || []);
-    }
-    getStudents();
-    setSelectedStudentId("");
-    setError("");
-  }, [selectedClass]);
 
   // Função para aplicar máscara de data (DD/MM/AAAA)
   const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
