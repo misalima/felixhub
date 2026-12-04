@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertCircle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BarChart3, BookOpen, BookOpenCheck, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, Info, Loader2, Pencil, Plus, Printer, RotateCcw, Save, Trash2, TrendingDown, UserRound, Users, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BarChart3, BookOpen, BookOpenCheck, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ClipboardList, HelpCircle, Info, Loader2, Pencil, Plus, Printer, RotateCcw, Save, SlidersHorizontal, Trash2, TrendingDown, UserRound, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,15 +19,28 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { councilFetch } from "@/lib/class-council/client";
 import { ClassOccurrencesPanel } from "@/components/class-council/ClassOccurrencesPanel";
+import { FinalSummaryStrip } from "@/components/class-council/FinalCouncilWidgets";
+import { FinalClassAnalysisEditor, FinalClassVisualizations, FinalStudentPanel } from "@/components/class-council/FinalStudentPanel";
 import { compareStudentPriority, compareStudentReportOrder } from "@/lib/class-council/calculateAlerts";
 import { BEHAVIOR_LABELS } from "@/lib/class-council/constants";
+import { compareFinalStudentPriority, evaluateFinalStudent, finalStatusLabel, summarizeFinalCouncil } from "@/lib/class-council/finalCouncil";
 import { classStatusBadgeClass, classStatusLabel, shortSubjectName } from "@/lib/class-council/presentation";
 import { hasStudentCouncilRecord, shouldAutoMarkAsDiscussed } from "@/lib/class-council/studentRecord";
 import { STUDENT_SITUATION_LABELS } from "@/lib/students/situations";
-import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, InterventionStatus, ClassWorkspaceData, Result, SubjectResultSummary, Behavior, Intervention, InterventionPatch, Student } from "@/types/class-council";
+import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, FinalResultOverride, FinalStudentEvaluation, FinalStudentStatus, InterventionStatus, ClassWorkspaceData, Result, SubjectResultSummary, Behavior, Intervention, InterventionPatch, Student } from "@/types/class-council";
 
 
-type StudentDraft = { discussed: boolean; activitiesStatus: ActivitiesStatus; attendanceSituation: AttendanceSituation; pedagogicalObservation: string; positiveNotes: string; behaviors: Behavior[] };
+type StudentDraft = {
+  discussed: boolean;
+  activitiesStatus: ActivitiesStatus;
+  attendanceSituation: AttendanceSituation;
+  pedagogicalObservation: string;
+  positiveNotes: string;
+  behaviors: Behavior[];
+  finalResultOverride: FinalResultOverride | null;
+  nextYearNotes: string;
+  gradeAdjustmentSubjectIds: string[];
+};
 type SaveState = "idle" | "saving" | "saved" | "error";
 type WorkspaceTab = "students" | "class" | "occurrences" | "participants" | "views";
 
@@ -91,7 +104,17 @@ function LowGradeSubjectBadges({ subjects, limit }: { subjects: SubjectResultSum
 }
 
 function initialDrafts(students: Student[]) {
-  return Object.fromEntries(students.map((student) => [student.enrollmentId, { discussed: student.discussed, activitiesStatus: student.activitiesStatus, attendanceSituation: student.attendanceSituation, pedagogicalObservation: student.pedagogicalObservation ?? "", positiveNotes: student.positiveNotes ?? "", behaviors: student.behaviors.map((item) => ({ ...item })) } satisfies StudentDraft]));
+  return Object.fromEntries(students.map((student) => [student.enrollmentId, {
+    discussed: student.discussed,
+    activitiesStatus: student.activitiesStatus,
+    attendanceSituation: student.attendanceSituation,
+    pedagogicalObservation: student.pedagogicalObservation ?? "",
+    positiveNotes: student.positiveNotes ?? "",
+    behaviors: student.behaviors.map((item) => ({ ...item })),
+    finalResultOverride: student.finalResultOverride ?? null,
+    nextYearNotes: student.nextYearNotes ?? "",
+    gradeAdjustmentSubjectIds: [...(student.gradeAdjustmentSubjectIds ?? [])],
+  } satisfies StudentDraft]));
 }
 
 function initialStudentInterventions(students: Student[]): Record<string, Intervention[]> {
@@ -111,7 +134,19 @@ function applyInterventionPatch(intervention: Intervention, patch: InterventionP
 
 export function ClassWorkspace({ initialData, councilId, classId, reload }: { initialData: ClassWorkspaceData; councilId: string; classId: string; reload: () => Promise<void> }) {
   const router = useRouter();
+  const isFinalTerm = initialData.council.term === 4;
+  const isThirdGrade = initialData.class.grade_level === 3;
   const [filter, setFilter] = useState("all");
+  const [finalDeliberationOnly, setFinalDeliberationOnly] = useState(false);
+  const [finalStatusFilters, setFinalStatusFilters] = useState<FinalStudentStatus[]>([]);
+  const [finalCertaintyFilter, setFinalCertaintyFilter] = useState<"all" | "defined" | "undefined">("all");
+  const [finalAdjustmentOnly, setFinalAdjustmentOnly] = useState(false);
+  const [finalMissingGradeOnly, setFinalMissingGradeOnly] = useState(false);
+  const [finalDiscussedOnly, setFinalDiscussedOnly] = useState(false);
+  const [showMoreFinalFilters, setShowMoreFinalFilters] = useState(false);
+  const [considerItineraries, setConsiderItineraries] = useState(Boolean(initialData.council.consider_formative_itineraries));
+  const [flowTargetRate, setFlowTargetRate] = useState<number | null>(initialData.council.flow_target_rate ?? null);
+  const [savingCouncilSettings, setSavingCouncilSettings] = useState(false);
   const [studentOrder, setStudentOrder] = useState<"priority" | "report">("priority");
   const [selectedId, setSelectedId] = useState(initialData.students[0]?.enrollmentId ?? "");
   const [drafts, setDrafts] = useState<Record<string, StudentDraft>>(() => initialDrafts(initialData.students));
@@ -130,6 +165,8 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
   const [startDialogOpen, setStartDialogOpen] = useState(initialData.class.status === "not_started");
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("students");
   useEffect(() => { draftsRef.current = drafts; }, [drafts]);
+  useEffect(() => { setConsiderItineraries(Boolean(initialData.council.consider_formative_itineraries)); }, [initialData.council.consider_formative_itineraries]);
+  useEffect(() => { setFlowTargetRate(initialData.council.flow_target_rate ?? null); }, [initialData.council.flow_target_rate]);
   useEffect(() => {
     const serverDrafts = initialDrafts(initialData.students);
     setDrafts((current) => {
@@ -159,18 +196,166 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
     });
   }, []);
 
-  const students = useMemo(() => initialData.students.filter((student) => {
-    if (filter === "risk") return student.alerts.atRisk;
-    if (filter === "monitoring") return student.alerts.academicStatus === "monitoring";
-    if (filter === "attendance") return student.alerts.lowAttendance;
-    if (filter === "infrequent") return drafts[student.enrollmentId]?.attendanceSituation === "infrequent";
-    if (filter === "dropout") return drafts[student.enrollmentId]?.attendanceSituation === "dropout";
-    if (filter === "transferred") return drafts[student.enrollmentId]?.attendanceSituation === "transferred";
-    if (filter === "worsened") return student.alerts.evolution === "worsened";
-    if (filter === "discussed") return drafts[student.enrollmentId]?.discussed;
-    if (filter === "intervention") return (studentInterventions[student.enrollmentId] ?? student.interventions).length > 0;
-    return true;
-  }).sort(studentOrder === "report" ? compareStudentReportOrder : compareStudentPriority), [drafts, filter, initialData.students, studentInterventions, studentOrder]);
+  const finalEvaluationsByEnrollment = useMemo(() => {
+    const map = new Map<string, FinalStudentEvaluation>();
+    if (!isFinalTerm) return map;
+    const gradeLevel = initialData.class.grade_level ?? null;
+    for (const student of initialData.students) {
+      const draft = drafts[student.enrollmentId];
+      map.set(
+        student.enrollmentId,
+        evaluateFinalStudent({
+          gradeLevel,
+          attendanceRate: student.attendanceRate,
+          enrollmentStatus: student.enrollmentStatus,
+          attendanceSituation: draft?.attendanceSituation ?? student.attendanceSituation,
+          finalResultOverride: draft?.finalResultOverride ?? student.finalResultOverride ?? null,
+          manualAdjustmentSubjectIds: draft?.gradeAdjustmentSubjectIds ?? student.gradeAdjustmentSubjectIds ?? [],
+          results: student.results.map((item) => ({
+            subjectId: item.subject_id,
+            subjectName: item.subjectName,
+            term: item.term,
+            grade: item.grade,
+            gradeMarker: item.grade_marker,
+          })),
+        }, { considerFormativeItineraries: considerItineraries }),
+      );
+    }
+    return map;
+  }, [considerItineraries, drafts, initialData.class.grade_level, initialData.students, isFinalTerm]);
+
+  const finalSummary = useMemo(() => {
+    if (!isFinalTerm) return null;
+    return summarizeFinalCouncil([...finalEvaluationsByEnrollment.values()], flowTargetRate);
+  }, [finalEvaluationsByEnrollment, flowTargetRate, isFinalTerm]);
+
+  const schoolFlowSummary = useMemo(() => {
+    if (!finalSummary) return null;
+    const base = initialData.schoolFlowBaseline;
+    if (!base) return finalSummary;
+    const eligible = base.otherEligible + finalSummary.eligible;
+    const flowApproved = base.otherFlowApproved + finalSummary.flowApproved;
+    const noResult = base.otherNoResult + finalSummary.noResult;
+    const flowRate = eligible > 0 ? Math.round((flowApproved / eligible) * 1000) / 10 : null;
+    const targetGapPoints = flowRate !== null && flowTargetRate !== null ? Math.round((flowRate - flowTargetRate) * 10) / 10 : null;
+    const requiredApproved = flowTargetRate !== null && eligible > 0 ? Math.ceil((flowTargetRate / 100) * eligible - 1e-9) : 0;
+    const studentsNeededForTarget = flowTargetRate !== null && eligible > 0 ? Math.max(0, requiredApproved - flowApproved) : 0;
+    return {
+      ...finalSummary,
+      eligible,
+      flowApproved,
+      noResult,
+      flowRate,
+      targetRate: flowTargetRate,
+      targetGapPoints,
+      studentsNeededForTarget,
+    };
+  }, [finalSummary, flowTargetRate, initialData.schoolFlowBaseline]);
+
+  const extraActiveFinalFilterCount = finalStatusFilters.length
+    + Number(finalCertaintyFilter === "defined")
+    + Number(finalAdjustmentOnly)
+    + Number(finalMissingGradeOnly)
+    + Number(finalDiscussedOnly);
+
+  const hasActiveFinalFilters = finalDeliberationOnly
+    || finalCertaintyFilter === "undefined"
+    || extraActiveFinalFilterCount > 0;
+
+  function toggleFinalStatusFilter(status: FinalStudentStatus) {
+    setFinalStatusFilters((current) => (current.includes(status) ? current.filter((item) => item !== status) : [...current, status]));
+  }
+
+  function clearFinalFilters() {
+    setFinalDeliberationOnly(false);
+    setFinalStatusFilters([]);
+    setFinalCertaintyFilter("all");
+    setFinalAdjustmentOnly(false);
+    setFinalMissingGradeOnly(false);
+    setFinalDiscussedOnly(false);
+  }
+
+  async function updateCouncilSetting(payload: { considerFormativeItineraries?: boolean; flowTargetRate?: number | null }) {
+    const prevItineraries = considerItineraries;
+    const prevTarget = flowTargetRate;
+    if (payload.considerFormativeItineraries !== undefined) setConsiderItineraries(payload.considerFormativeItineraries);
+    if (payload.flowTargetRate !== undefined) setFlowTargetRate(payload.flowTargetRate);
+    setSavingCouncilSettings(true);
+    try {
+      const updated = await councilFetch<{ consider_formative_itineraries: boolean; flow_target_rate: number | null }>(`/api/class-councils/${councilId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      setConsiderItineraries(updated.consider_formative_itineraries);
+      setFlowTargetRate(updated.flow_target_rate);
+    } catch (err) {
+      setConsiderItineraries(prevItineraries);
+      setFlowTargetRate(prevTarget);
+      toast.error(err instanceof Error ? err.message : "Não foi possível salvar a configuração do conselho.");
+    } finally {
+      setSavingCouncilSettings(false);
+    }
+  }
+
+  const students = useMemo(() => {
+    if (isFinalTerm) {
+      return initialData.students
+        .filter((student) => {
+          const evalItem = finalEvaluationsByEnrollment.get(student.enrollmentId);
+          if (!evalItem) return true;
+          if (finalDeliberationOnly && !evalItem.needsDeliberation) return false;
+          if (finalStatusFilters.length > 0) {
+            const matchesStatus = finalStatusFilters.some((selectedStatus) => {
+              if (isThirdGrade && selectedStatus === "failed_grade") {
+                return evalItem.status === "failed_grade" || evalItem.status === "failed_attendance";
+              }
+              return evalItem.status === selectedStatus;
+            });
+            if (!matchesStatus) return false;
+          }
+          if (finalCertaintyFilter !== "all" && evalItem.certainty !== finalCertaintyFilter) return false;
+          if (finalAdjustmentOnly && evalItem.adjustmentSubjects.length === 0) return false;
+          if (finalMissingGradeOnly && evalItem.noResultSubjects.length === 0) return false;
+          if (finalDiscussedOnly && !drafts[student.enrollmentId]?.discussed) return false;
+          return true;
+        })
+        .sort(
+          studentOrder === "report"
+            ? compareStudentReportOrder
+            : (a, b) => compareFinalStudentPriority(
+                { name: a.name, finalEvaluation: finalEvaluationsByEnrollment.get(a.enrollmentId)! },
+                { name: b.name, finalEvaluation: finalEvaluationsByEnrollment.get(b.enrollmentId)! },
+              ),
+        );
+    }
+    return initialData.students.filter((student) => {
+      if (filter === "risk") return student.alerts.atRisk;
+      if (filter === "monitoring") return student.alerts.academicStatus === "monitoring";
+      if (filter === "attendance") return student.alerts.lowAttendance;
+      if (filter === "infrequent") return drafts[student.enrollmentId]?.attendanceSituation === "infrequent";
+      if (filter === "dropout") return drafts[student.enrollmentId]?.attendanceSituation === "dropout";
+      if (filter === "transferred") return drafts[student.enrollmentId]?.attendanceSituation === "transferred";
+      if (filter === "worsened") return student.alerts.evolution === "worsened";
+      if (filter === "discussed") return drafts[student.enrollmentId]?.discussed;
+      if (filter === "intervention") return (studentInterventions[student.enrollmentId] ?? student.interventions).length > 0;
+      return true;
+    }).sort(studentOrder === "report" ? compareStudentReportOrder : compareStudentPriority);
+  }, [
+    drafts,
+    filter,
+    finalAdjustmentOnly,
+    finalCertaintyFilter,
+    finalDeliberationOnly,
+    finalDiscussedOnly,
+    finalEvaluationsByEnrollment,
+    finalMissingGradeOnly,
+    finalStatusFilters,
+    initialData.students,
+    isFinalTerm,
+    isThirdGrade,
+    studentInterventions,
+    studentOrder,
+  ]);
   const selected = initialData.students.find((item) => item.enrollmentId === selectedId) ?? students[0];
   const selectedIndex = students.findIndex((item) => item.enrollmentId === selected?.enrollmentId);
   const hasPendingSaves = pendingOperations.size > 0
@@ -197,7 +382,23 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
     const sequence = ++sequenceRef.current;
     setSaveState((current) => ({ ...current, [enrollmentId]: "saving" }));
     try {
-      await councilFetch(`/api/class-councils/${councilId}/classes/${classId}/students/${enrollmentId}`, { method: "PATCH", body: JSON.stringify(draft) });
+      const payload = isFinalTerm
+        ? {
+            discussed: draft.discussed,
+            attendanceSituation: draft.attendanceSituation,
+            finalResultOverride: draft.finalResultOverride,
+            nextYearNotes: draft.nextYearNotes,
+            gradeAdjustmentSubjectIds: draft.gradeAdjustmentSubjectIds,
+          }
+        : {
+            discussed: draft.discussed,
+            activitiesStatus: draft.activitiesStatus,
+            attendanceSituation: draft.attendanceSituation,
+            pedagogicalObservation: draft.pedagogicalObservation,
+            positiveNotes: draft.positiveNotes,
+            behaviors: draft.behaviors,
+          };
+      await councilFetch(`/api/class-councils/${councilId}/classes/${classId}/students/${enrollmentId}`, { method: "PATCH", body: JSON.stringify(payload) });
       savedRef.current[enrollmentId] = JSON.stringify(draft);
       if (sequence === sequenceRef.current || enrollmentId !== selectedId) setSaveState((current) => ({ ...current, [enrollmentId]: "saved" }));
       return true;
@@ -205,7 +406,7 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
       setSaveState((current) => ({ ...current, [enrollmentId]: "error" }));
       return false;
     }
-  }, [classId, councilId, initialData.readOnly, selectedId]);
+  }, [classId, councilId, initialData.readOnly, isFinalTerm, selectedId]);
 
   useEffect(() => {
     if (!selectedId || initialData.readOnly) return;
@@ -248,7 +449,7 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
     }
   }
 
-  return <main className="mx-auto max-w-7xl p-4 py-6 sm:p-6">
+  return <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 min-[1800px]:max-w-[1600px] min-[2400px]:max-w-[1800px]">
     <StartClassDialog open={startDialogOpen} onOpenChange={setStartDialogOpen} data={initialData} councilId={councilId} classId={classId} reload={reload} />
     <AlertDialog open={completionDialogOpen} onOpenChange={(open) => { if (!completing) setCompletionDialogOpen(open); }}>
       <AlertDialogContent className="sm:max-w-xl">
@@ -257,14 +458,21 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
           <AlertDialogDescription>Confira o resumo da reunião. Os registros pedagógicos são opcionais e estudantes sem registro não impedem a conclusão.</AlertDialogDescription>
         </AlertDialogHeader>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            ["Estudantes", initialData.students.length],
-            ["Em risco", atRiskStudentCount],
-            ["Discutidos", discussedStudentCount],
-            ["Intervenções", totalInterventionCount],
-          ].map(([label, value]) => <div key={label} className="rounded-xl border bg-muted/30 p-3"><p className="text-xl font-bold">{value}</p><p className="text-sm text-muted-foreground">{label}</p></div>)}
+          {(isFinalTerm && finalSummary
+            ? [
+                ["Aprovados", finalSummary.approved],
+                [isThirdGrade ? "Na final" : "Prog. parcial", isThirdGrade ? finalSummary.inFinalExam : finalSummary.partialProgression],
+                ["Reprovados", finalSummary.totalFailed],
+                ["Ajustes de nota", finalSummary.totalAdjustments],
+              ]
+            : [
+                ["Estudantes", initialData.students.length],
+                ["Em risco", atRiskStudentCount],
+                ["Discutidos", discussedStudentCount],
+                ["Intervenções", totalInterventionCount],
+              ]).map(([label, value]) => <div key={label} className="rounded-xl border bg-muted/30 p-3"><p className="text-xl font-bold">{value}</p><p className="text-sm text-muted-foreground">{label}</p></div>)}
         </div>
-        {atRiskWithoutRecordCount > 0 && <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-semibold">{atRiskWithoutRecordCount} {atRiskWithoutRecordCount === 1 ? "estudante em risco ainda não possui" : "estudantes em risco ainda não possuem"} registro pedagógico.</p><p className="mt-1 text-sm opacity-80">Isso é apenas um aviso e não bloqueia a conclusão.</p></div></div>}
+        {!isFinalTerm && atRiskWithoutRecordCount > 0 && <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-semibold">{atRiskWithoutRecordCount} {atRiskWithoutRecordCount === 1 ? "estudante em risco ainda não possui" : "estudantes em risco ainda não possuem"} registro pedagógico.</p><p className="mt-1 text-sm opacity-80">Isso é apenas um aviso e não bloqueia a conclusão.</p></div></div>}
         {initialData.participants.length < 1 ? <div className="flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><p>Adicione pelo menos um participante antes de concluir a turma.</p></div> : <p className="text-sm text-muted-foreground">{initialData.participants.length} {initialData.participants.length === 1 ? "participante registrado" : "participantes registrados"} nesta turma.</p>}
         {actionError && <div className="flex items-center gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" />{actionError}</div>}
         <AlertDialogFooter>
@@ -273,7 +481,9 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <div className="mb-5 flex flex-wrap items-start justify-between gap-4"><div><Button variant="ghost" asChild className="mb-2 -ml-3"><Link href={`/hub/conselhos/${councilId}`}><ArrowLeft className="h-4 w-4" />Voltar ao conselho</Link></Button><div className="flex items-center gap-3"><h1 className="text-2xl font-bold">Turma {initialData.class.display_name}</h1><Badge variant="secondary" className={classStatusBadgeClass(initialData.class.status)}>{classStatusLabel(initialData.class.status)}</Badge></div><p className="mt-1 text-sm text-muted-foreground">{initialData.class.official_code} · {initialData.students.length} estudantes</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/imprimir`}><Printer className="h-4 w-4" />Imprimir resumo</Link></Button>{hasPendingSaves ? <Button variant="outline" disabled title="Aguarde o salvamento das alterações antes de imprimir os estudantes."><Loader2 className="h-4 w-4 animate-spin" />Salvando alterações</Button> : <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/estudantes/imprimir`}><Printer className="h-4 w-4" />Imprimir estudantes</Link></Button>}{!initialData.readOnly && <Button onClick={() => setCompletionDialogOpen(true)} disabled={completing || hasPendingSaves} title={hasPendingSaves ? "Aguarde o salvamento das alterações antes de concluir." : undefined}>{completing || hasPendingSaves ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{completing ? "Concluindo" : hasPendingSaves ? "Salvando alterações" : "Concluir turma"}</Button>}{initialData.class.status === "completed" && initialData.council.status !== "completed" && <Button variant="outline" onClick={reopenClass} disabled={reopening}><RotateCcw className={`h-4 w-4 ${reopening ? "animate-spin" : ""}`} />{reopening ? "Reabrindo" : "Reabrir turma"}</Button>}{initialData.class.status === "completed" && initialData.nextClass && <Button onClick={goToNextClass}><ArrowRight className="h-4 w-4" />Próxima turma</Button>}</div></div>{actionError && <div className="mb-4 flex items-center gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4" />{actionError}</div>}{initialData.readOnly && <div className="mb-4 flex items-center gap-2 rounded-xl border bg-muted/60 p-3 text-sm"><CheckCircle2 className="h-4 w-4" /><span><strong>Reunião concluída.</strong> As anotações pedagógicas estão protegidas; o status, responsável, prazo e retorno das intervenções continuam editáveis.{initialData.council.status !== "completed" ? " Reabra a turma somente para corrigir os registros da reunião." : ""}</span></div>}
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-4"><div><Button variant="ghost" asChild className="mb-2 -ml-3"><Link href={`/hub/conselhos/${councilId}`}><ArrowLeft className="h-4 w-4" />Voltar ao conselho</Link></Button><div className="flex items-center gap-3"><h1 className="text-2xl font-bold">Turma {initialData.class.display_name}</h1><Badge variant="secondary" className={classStatusBadgeClass(initialData.class.status)}>{classStatusLabel(initialData.class.status)}</Badge>{isFinalTerm && <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">Conselho Final · 4º bim.</Badge>}</div><p className="mt-1 text-sm text-muted-foreground">{initialData.class.official_code} · {initialData.students.length} estudantes</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/imprimir`}><Printer className="h-4 w-4" />{isFinalTerm ? "Relatório de decisões" : "Imprimir resumo"}</Link></Button>{isFinalTerm && <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/ajustes/imprimir`}><ClipboardList className="h-4 w-4" />Ajustes de nota</Link></Button>}{hasPendingSaves ? <Button variant="outline" disabled title="Aguarde o salvamento das alterações antes de imprimir os estudantes."><Loader2 className="h-4 w-4 animate-spin" />Salvando alterações</Button> : <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/estudantes/imprimir`}><Printer className="h-4 w-4" />Imprimir estudantes</Link></Button>}{!initialData.readOnly && <Button onClick={() => setCompletionDialogOpen(true)} disabled={completing || hasPendingSaves} title={hasPendingSaves ? "Aguarde o salvamento das alterações antes de concluir." : undefined}>{completing || hasPendingSaves ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{completing ? "Concluindo" : hasPendingSaves ? "Salvando alterações" : "Concluir turma"}</Button>}{initialData.class.status === "completed" && initialData.council.status !== "completed" && <Button variant="outline" onClick={reopenClass} disabled={reopening}><RotateCcw className={`h-4 w-4 ${reopening ? "animate-spin" : ""}`} />{reopening ? "Reabrindo" : "Reabrir turma"}</Button>}{initialData.class.status === "completed" && initialData.nextClass && <Button onClick={goToNextClass}><ArrowRight className="h-4 w-4" />Próxima turma</Button>}</div></div>
+    {isFinalTerm && finalSummary && <FinalSummaryStrip summary={finalSummary} schoolFlowSummary={schoolFlowSummary} isThirdGrade={isThirdGrade} canEditSettings={initialData.council.status !== "completed"} savingSettings={savingCouncilSettings} onSaveTarget={(next) => updateCouncilSetting({ flowTargetRate: next })} />}
+    {actionError && <div className="mb-4 flex items-center gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4" />{actionError}</div>}{initialData.readOnly && <div className="mb-4 flex items-center gap-2 rounded-xl border bg-muted/60 p-3 text-sm"><CheckCircle2 className="h-4 w-4" /><span><strong>Reunião concluída.</strong> {isFinalTerm ? "As deliberações e ajustes estão protegidos." : "As anotações pedagógicas estão protegidas; o status, responsável, prazo e retorno das intervenções continuam editáveis."}{initialData.council.status !== "completed" ? " Reabra a turma somente para corrigir os registros da reunião." : ""}</span></div>}
     <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as WorkspaceTab)}>
       <TabsList className="mx-auto mb-5 flex h-auto w-full max-w-5xl justify-start gap-1.5 overflow-x-auto overflow-y-hidden rounded-2xl border border-border/60 bg-muted/70 p-2 shadow-inner">
         {workspaceTabs.map(({ value, label, icon: Icon }) => (
@@ -294,11 +504,11 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="students" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><div className="grid min-h-[680px] overflow-visible rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card"><aside className="border-b lg:border-b-0 lg:border-r"><div className="grid gap-2 border-b p-3"><Select value={filter} onValueChange={setFilter}><SelectTrigger aria-label="Filtrar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todos os estudantes</SelectItem><SelectItem value="monitoring">Em monitoramento</SelectItem><SelectItem value="risk">Em risco</SelectItem><SelectItem value="attendance">Baixa frequência</SelectItem><SelectItem value="infrequent">Infrequentes</SelectItem><SelectItem value="dropout">Desistentes</SelectItem><SelectItem value="transferred">Transferidos</SelectItem><SelectItem value="worsened">Pioraram</SelectItem><SelectItem value="discussed">Discutidos</SelectItem><SelectItem value="intervention">Com intervenção</SelectItem></SelectContent></Select><Select value={studentOrder} onValueChange={(value) => setStudentOrder(value as "priority" | "report")}><SelectTrigger aria-label="Ordenar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="priority">Prioridade pedagógica</SelectItem><SelectItem value="report">Ordem do relatório (SIGEduc)</SelectItem></SelectContent></Select></div><TooltipProvider delayDuration={550}><div className="max-h-[620px] overflow-y-auto p-2">{students.map((student) => <div key={student.enrollmentId} className={`mb-1 flex w-full items-center rounded-xl transition ${selected?.enrollmentId === student.enrollmentId ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}><button onClick={() => void chooseStudent(student.enrollmentId)} className="min-w-0 flex-1 p-3 text-left"><div className="flex items-start justify-between gap-2"><span className="min-w-0"><span className="flex min-w-0 items-center gap-1.5 text-sm font-medium leading-tight"><span className="truncate">{student.name}</span>{student.alerts.evolution === "worsened" && <Tooltip><TooltipTrigger asChild><span aria-label={`${student.name} piorou em relação ao bimestre anterior`} className={`shrink-0 ${selected?.enrollmentId === student.enrollmentId ? "text-primary-foreground" : "text-rose-600 dark:text-rose-400"}`}><TrendingDown className="h-4 w-4" /></span></TooltipTrigger><TooltipContent side="top" className="max-w-72">Passou de {student.alerts.previousLowGradeCount ?? 0} para {student.alerts.currentLowGradeCount} disciplinas fora do ritmo esperado.</TooltipContent></Tooltip>}</span>{drafts[student.enrollmentId]?.attendanceSituation !== "regular" && <span className={`mt-1 block text-sm font-semibold ${selected?.enrollmentId === student.enrollmentId ? "text-primary-foreground/80" : drafts[student.enrollmentId]?.attendanceSituation === "dropout" ? "text-rose-600 dark:text-rose-400" : drafts[student.enrollmentId]?.attendanceSituation === "transferred" ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400"}`}>{STUDENT_SITUATION_LABELS[drafts[student.enrollmentId]?.attendanceSituation ?? "regular"]}</span>}</span>{drafts[student.enrollmentId]?.discussed && <Check className="h-4 w-4 shrink-0" />}</div></button>{student.alerts.atRisk && <Tooltip><TooltipTrigger asChild><button type="button" aria-label={`Ver risco de ${student.name}`} className={`mr-2 grid h-8 w-8 shrink-0 place-items-center rounded-full outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${selected?.enrollmentId === student.enrollmentId ? "text-primary-foreground hover:bg-primary-foreground/10" : "text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950"}`}><CircleAlert className="h-5 w-5" /></button></TooltipTrigger><TooltipContent side="right" sideOffset={8} className="max-w-80 p-3"><p className="mb-1 font-semibold">Risco identificado</p><ul className="space-y-1">{student.alerts.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></TooltipContent></Tooltip>}</div>)}</div></TooltipProvider></aside>{selected ? <StudentPanel student={selected} interventions={studentInterventions[selected.enrollmentId] ?? selected.interventions} setInterventions={(update) => updateStudentInterventions(selected.enrollmentId, update)} setOperationPending={setOperationPending} className={initialData.class.display_name} draft={drafts[selected.enrollmentId]} readOnly={initialData.readOnly} term={initialData.council.term} state={saveState[selected.enrollmentId] ?? "idle"} updateDraft={updateDraft} retry={() => void saveStudent(selected.enrollmentId)} previous={selectedIndex > 0 ? () => void chooseStudent(students[selectedIndex - 1].enrollmentId) : undefined} next={selectedIndex >= 0 && selectedIndex < students.length - 1 ? () => void chooseStudent(students[selectedIndex + 1].enrollmentId) : undefined} councilId={councilId} classId={classId} /> : <div className="grid place-items-center p-10 text-sm text-muted-foreground">Nenhum estudante neste filtro.</div>}</div></TabsContent>
-      <TabsContent forceMount value="class" className="data-[state=inactive]:hidden data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><CollectiveEditor data={initialData} councilId={councilId} classId={classId} setOperationPending={setOperationPending} onInterventionCountChange={setClassInterventionCount} /></TabsContent>
+      <TabsContent value="students" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><div className="grid min-h-[680px] overflow-visible rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card"><aside className="flex flex-col border-b lg:border-b-0 lg:border-r">{isFinalTerm ? <div className="shrink-0 space-y-2 border-b p-3"><div className="flex items-center gap-1.5"><button type="button" onClick={() => setFinalDeliberationOnly((v) => !v)} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${finalDeliberationOnly ? "border-primary bg-primary text-primary-foreground" : "bg-muted/40 text-foreground hover:bg-muted"}`}>Deliberação<span className={`rounded-full px-1 text-[10px] tabular-nums ${finalDeliberationOnly ? "bg-primary-foreground/20" : "bg-background"}`}>{finalSummary?.forDeliberationCount ?? 0}</span></button><button type="button" onClick={() => setFinalCertaintyFilter((current) => (current === "undefined" ? "all" : "undefined"))} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${finalCertaintyFilter === "undefined" ? "border-amber-500 bg-amber-500 text-white" : "border-dashed bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}><HelpCircle className="h-3 w-3" />Indefinido</button><button type="button" onClick={() => setShowMoreFinalFilters((v) => !v)} aria-expanded={showMoreFinalFilters} className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${showMoreFinalFilters || extraActiveFinalFilterCount > 0 ? "border-primary/40 bg-primary/10 text-primary" : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}><SlidersHorizontal className="h-3 w-3" /><span>Mais</span>{extraActiveFinalFilterCount > 0 && <span className="rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground tabular-nums">{extraActiveFinalFilterCount}</span>}<ChevronDown className={`h-3 w-3 transition-transform ${showMoreFinalFilters ? "rotate-180" : ""}`} /></button></div><AnimatePresence initial={false}>{showMoreFinalFilters && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.16, ease: "easeOut" }} className="overflow-hidden"><div className="space-y-1.5 border-t pt-2"><div className="flex flex-wrap gap-1.5">{(isThirdGrade ? (["approved", "failed_grade", "no_result", "dropout", "transferred"] as FinalStudentStatus[]) : (["approved", "partial_progression", "failed_grade", "failed_attendance", "no_result", "dropout", "transferred"] as FinalStudentStatus[])).map((status) => { const active = finalStatusFilters.includes(status); const label = status === "partial_progression" ? "Prog. parcial" : status === "failed_grade" ? (isThirdGrade ? "Reprovado" : "Repr. nota") : status === "failed_attendance" ? "Repr. freq." : status === "no_result" ? "Sem result." : finalStatusLabel(status, initialData.class.grade_level); return <button key={status} type="button" onClick={() => toggleFinalStatusFilter(status)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${active ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}>{label}</button>; })}</div><div className="flex flex-wrap gap-1.5"><button type="button" onClick={() => setFinalCertaintyFilter((current) => (current === "defined" ? "all" : "defined"))} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalCertaintyFilter === "defined" ? "border-emerald-600 bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}><CheckCircle2 className="h-3 w-3" />Definido</button><button type="button" onClick={() => setFinalAdjustmentOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalAdjustmentOnly ? "border-sky-600 bg-sky-600 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}>Com ajuste</button><button type="button" onClick={() => setFinalMissingGradeOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalMissingGradeOnly ? "border-slate-700 bg-slate-700 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}>Nota pendente</button><button type="button" onClick={() => setFinalDiscussedOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalDiscussedOnly ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}>Discutidos</button></div></div></motion.div>}</AnimatePresence><div className="flex items-center gap-2"><Select value={studentOrder} onValueChange={(value) => setStudentOrder(value as "priority" | "report")}><SelectTrigger aria-label="Ordenar estudantes" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="priority">Prioridade de deliberação</SelectItem><SelectItem value="report">Ordem do relatório (SIGEduc)</SelectItem></SelectContent></Select>{hasActiveFinalFilters && <button type="button" onClick={clearFinalFilters} className="shrink-0 text-xs font-medium text-muted-foreground hover:text-foreground">Limpar ({students.length})</button>}</div></div> : <div className="grid shrink-0 gap-2 border-b p-3"><Select value={filter} onValueChange={setFilter}><SelectTrigger aria-label="Filtrar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todos os estudantes</SelectItem><SelectItem value="monitoring">Em monitoramento</SelectItem><SelectItem value="risk">Em risco</SelectItem><SelectItem value="attendance">Baixa frequência</SelectItem><SelectItem value="infrequent">Infrequentes</SelectItem><SelectItem value="dropout">Desistentes</SelectItem><SelectItem value="transferred">Transferidos</SelectItem><SelectItem value="worsened">Pioraram</SelectItem><SelectItem value="discussed">Discutidos</SelectItem><SelectItem value="intervention">Com intervenção</SelectItem></SelectContent></Select><Select value={studentOrder} onValueChange={(value) => setStudentOrder(value as "priority" | "report")}><SelectTrigger aria-label="Ordenar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="priority">Prioridade pedagógica</SelectItem><SelectItem value="report">Ordem do relatório (SIGEduc)</SelectItem></SelectContent></Select></div>}<TooltipProvider delayDuration={550}><div className="lg:relative lg:min-h-[420px] lg:flex-1"><div className="max-h-[420px] overflow-y-auto p-2 lg:absolute lg:inset-0 lg:max-h-none">{students.map((student) => { const finalEval = isFinalTerm ? finalEvaluationsByEnrollment.get(student.enrollmentId) : null; const isSelected = selected?.enrollmentId === student.enrollmentId; return <div key={student.enrollmentId} className={`mb-1 flex w-full items-center rounded-xl transition ${isSelected ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}><button onClick={() => void chooseStudent(student.enrollmentId)} className="min-w-0 flex-1 p-3 text-left"><div className="flex items-start justify-between gap-2"><span className="min-w-0"><span className="flex min-w-0 items-center gap-1.5 text-sm font-medium leading-tight"><span className="truncate">{student.name}</span>{!isFinalTerm && student.alerts.evolution === "worsened" && <Tooltip><TooltipTrigger asChild><span aria-label={`${student.name} piorou em relação ao bimestre anterior`} className={`shrink-0 ${isSelected ? "text-primary-foreground" : "text-rose-600 dark:text-rose-400"}`}><TrendingDown className="h-4 w-4" /></span></TooltipTrigger><TooltipContent side="top" className="max-w-72">Passou de {student.alerts.previousLowGradeCount ?? 0} para {student.alerts.currentLowGradeCount} disciplinas fora do ritmo esperado.</TooltipContent></Tooltip>}</span>{isFinalTerm && finalEval ? <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs"><span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${isSelected ? "bg-primary-foreground/15 text-primary-foreground" : finalEval.status === "approved" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" : finalEval.status === "partial_progression" ? "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200" : finalEval.status === "no_result" ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200" : finalEval.status === "transferred" ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300" : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"} ${finalEval.certainty === "undefined" ? "border border-dashed border-current/50" : ""}`}>{finalEval.certainty === "undefined" ? <HelpCircle className="h-3 w-3 shrink-0" /> : <CheckCircle2 className="h-3 w-3 shrink-0" />}{finalStatusLabel(finalEval.status, finalEval.gradeLevel)}{finalEval.certainty === "undefined" && finalEval.hasHardFinal && <AlertTriangle className="h-3 w-3 shrink-0" />}</span>{finalEval.adjustmentSubjects.length > 0 && <span className={`text-[11px] ${isSelected ? "text-primary-foreground/80" : "text-sky-700 dark:text-sky-400"}`}>{finalEval.adjustmentSubjects.length} aj.</span>}</span> : drafts[student.enrollmentId]?.attendanceSituation !== "regular" && <span className={`mt-1 block text-sm font-semibold ${isSelected ? "text-primary-foreground/80" : drafts[student.enrollmentId]?.attendanceSituation === "dropout" ? "text-rose-600 dark:text-rose-400" : drafts[student.enrollmentId]?.attendanceSituation === "transferred" ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400"}`}>{STUDENT_SITUATION_LABELS[drafts[student.enrollmentId]?.attendanceSituation ?? "regular"]}</span>}</span>{drafts[student.enrollmentId]?.discussed && <Check className="h-4 w-4 shrink-0" />}</div></button>{!isFinalTerm && student.alerts.atRisk && <Tooltip><TooltipTrigger asChild><button type="button" aria-label={`Ver risco de ${student.name}`} className={`mr-2 grid h-8 w-8 shrink-0 place-items-center rounded-full outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${isSelected ? "text-primary-foreground hover:bg-primary-foreground/10" : "text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950"}`}><CircleAlert className="h-5 w-5" /></button></TooltipTrigger><TooltipContent side="right" sideOffset={8} className="max-w-80 p-3"><p className="mb-1 font-semibold">Risco identificado</p><ul className="space-y-1">{student.alerts.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></TooltipContent></Tooltip>}</div>; })}</div></div></TooltipProvider></aside>{selected ? (isFinalTerm && finalEvaluationsByEnrollment.get(selected.enrollmentId) ? <FinalStudentPanel student={selected} evaluation={finalEvaluationsByEnrollment.get(selected.enrollmentId)!} considerItineraries={considerItineraries} className={initialData.class.display_name} draft={drafts[selected.enrollmentId]} readOnly={initialData.readOnly} state={saveState[selected.enrollmentId] ?? "idle"} updateDraft={updateDraft} retry={() => void saveStudent(selected.enrollmentId)} previous={selectedIndex > 0 ? () => void chooseStudent(students[selectedIndex - 1].enrollmentId) : undefined} next={selectedIndex >= 0 && selectedIndex < students.length - 1 ? () => void chooseStudent(students[selectedIndex + 1].enrollmentId) : undefined} councilId={councilId} classId={classId} /> : <StudentPanel student={selected} interventions={studentInterventions[selected.enrollmentId] ?? selected.interventions} setInterventions={(update) => updateStudentInterventions(selected.enrollmentId, update)} setOperationPending={setOperationPending} className={initialData.class.display_name} draft={drafts[selected.enrollmentId]} readOnly={initialData.readOnly} term={initialData.council.term} state={saveState[selected.enrollmentId] ?? "idle"} updateDraft={updateDraft} retry={() => void saveStudent(selected.enrollmentId)} previous={selectedIndex > 0 ? () => void chooseStudent(students[selectedIndex - 1].enrollmentId) : undefined} next={selectedIndex >= 0 && selectedIndex < students.length - 1 ? () => void chooseStudent(students[selectedIndex + 1].enrollmentId) : undefined} councilId={councilId} classId={classId} />) : <div className="grid place-items-center p-10 text-sm text-muted-foreground">Nenhum estudante neste filtro.</div>}</div></TabsContent>
+      <TabsContent forceMount value="class" className="data-[state=inactive]:hidden data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300">{isFinalTerm ? <FinalClassAnalysisEditor data={initialData} councilId={councilId} classId={classId} setOperationPending={setOperationPending} /> : <CollectiveEditor data={initialData} councilId={councilId} classId={classId} setOperationPending={setOperationPending} onInterventionCountChange={setClassInterventionCount} />}</TabsContent>
       <TabsContent value="occurrences" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><ClassOccurrencesPanel councilId={councilId} classId={classId} active={activeTab === "occurrences"} /></TabsContent>
       <TabsContent value="participants" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><ParticipantsEditor data={initialData} councilId={councilId} classId={classId} reload={reload} setOperationPending={setOperationPending} /></TabsContent>
-      <TabsContent value="views" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><ClassVisualizations data={initialData} /></TabsContent>
+      <TabsContent value="views" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300">{isFinalTerm && finalSummary ? <FinalClassVisualizations summary={finalSummary} evaluations={[...finalEvaluationsByEnrollment.values()]} isThirdGrade={isThirdGrade} /> : <ClassVisualizations data={initialData} />}</TabsContent>
     </Tabs>
   </main>;
 }
@@ -512,6 +722,8 @@ function StartClassDialog({ open, onOpenChange, data, councilId, classId, reload
   const [teachers, setTeachers] = useState<PresentTeacherDraft[]>([{ key: "first", name: "", subjectName: "" }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const nameInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const pendingFocusKeyRef = useRef<string | null>(null);
   const subjectListId = `start-class-subjects-${classId}`;
   const subjectsByName = useMemo(() => new Map(data.subjects.map((subject) => [normalizeSubjectOption(subject.display_name), subject])), [data.subjects]);
   const selectedSubjectIds = teachers.map((teacher) => subjectsByName.get(normalizeSubjectOption(teacher.subjectName))?.id ?? null);
@@ -521,9 +733,20 @@ function StartClassDialog({ open, onOpenChange, data, councilId, classId, reload
   useEffect(() => {
     if (open) {
       setTeachers([{ key: "first", name: "", subjectName: "" }]);
+      pendingFocusKeyRef.current = null;
       setError("");
     }
   }, [classId, open]);
+
+  useEffect(() => {
+    const key = pendingFocusKeyRef.current;
+    if (!key) return;
+    const input = nameInputRefs.current[key];
+    if (input) {
+      pendingFocusKeyRef.current = null;
+      input.focus();
+    }
+  }, [teachers]);
 
   function updateTeacher(index: number, patch: Partial<PresentTeacherDraft>) {
     setTeachers((current) => current.map((teacher, teacherIndex) => teacherIndex === index ? { ...teacher, ...patch } : teacher));
@@ -531,16 +754,27 @@ function StartClassDialog({ open, onOpenChange, data, councilId, classId, reload
 
   function addTeacher() {
     if (teachers.length >= data.subjects.length) return;
-    setTeachers((current) => [...current, { key: crypto.randomUUID(), name: "", subjectName: "" }]);
+    const nextKey = crypto.randomUUID();
+    pendingFocusKeyRef.current = nextKey;
+    setTeachers((current) => [...current, { key: nextKey, name: "", subjectName: "" }]);
+  }
+
+  function resolveSubjectSuggestion(index: number) {
+    const query = normalizeSubjectOption(teachers[index].subjectName);
+    if (!query) return null;
+    const exact = subjectsByName.get(query);
+    if (exact) return exact;
+    const subjectsUsedElsewhere = new Set(selectedSubjectIds.filter((subjectId, teacherIndex): subjectId is string => teacherIndex !== index && subjectId !== null));
+    const availableSubjects = data.subjects.filter((subject) => !subjectsUsedElsewhere.has(subject.id));
+    return availableSubjects.find((subject) => normalizeSubjectOption(subject.display_name).startsWith(query))
+      ?? availableSubjects.find((subject) => normalizeSubjectOption(subject.display_name).includes(query))
+      ?? null;
   }
 
   function completeSubjectOnTab(index: number) {
     const query = normalizeSubjectOption(teachers[index].subjectName);
     if (!query || subjectsByName.has(query)) return;
-    const subjectsUsedElsewhere = new Set(selectedSubjectIds.filter((subjectId, teacherIndex): subjectId is string => teacherIndex !== index && subjectId !== null));
-    const availableSubjects = data.subjects.filter((subject) => !subjectsUsedElsewhere.has(subject.id));
-    const suggestion = availableSubjects.find((subject) => normalizeSubjectOption(subject.display_name).startsWith(query))
-      ?? availableSubjects.find((subject) => normalizeSubjectOption(subject.display_name).includes(query));
+    const suggestion = resolveSubjectSuggestion(index);
     if (suggestion) updateTeacher(index, { subjectName: suggestion.display_name });
   }
 
@@ -576,8 +810,8 @@ function StartClassDialog({ open, onOpenChange, data, councilId, classId, reload
           const subjectIsInvalid = Boolean(teacher.subjectName.trim()) && !selectedSubjectIds[index];
           const subjectIsDuplicated = selectedSubjectIds[index] !== null && selectedSubjectIds.indexOf(selectedSubjectIds[index]) !== index;
           return <div key={teacher.key} className="grid gap-2 bg-background p-3 sm:grid-cols-[1fr_1fr_40px] sm:gap-3">
-            <div><Label htmlFor={`${teacher.key}-name`} className="mb-1 sm:sr-only">Professor</Label><Input id={`${teacher.key}-name`} autoComplete="off" placeholder="Nome do professor" value={teacher.name} onChange={(event) => updateTeacher(index, { name: event.target.value })} /></div>
-            <div><Label htmlFor={`${teacher.key}-subject`} className="mb-1 sm:sr-only">Disciplina</Label><Input id={`${teacher.key}-subject`} list={subjectListId} autoComplete="off" placeholder="Digite ou selecione" value={teacher.subjectName} aria-invalid={subjectIsInvalid || subjectIsDuplicated} onChange={(event) => updateTeacher(index, { subjectName: event.target.value })} onKeyDown={(event) => { if (event.key === "Tab") completeSubjectOnTab(index); if (event.key === "Enter" && index === teachers.length - 1 && teacher.name.trim() && selectedSubjectIds[index] && !subjectIsDuplicated) { event.preventDefault(); addTeacher(); } }} />{subjectIsInvalid && <p className="mt-1 text-sm text-destructive">Selecione uma disciplina válida da lista.</p>}{subjectIsDuplicated && <p className="mt-1 text-sm text-destructive">Esta disciplina já foi informada.</p>}</div>
+            <div><Label htmlFor={`${teacher.key}-name`} className="mb-1 sm:sr-only">Professor</Label><Input ref={(element) => { nameInputRefs.current[teacher.key] = element; }} id={`${teacher.key}-name`} autoComplete="off" placeholder="Nome do professor" value={teacher.name} onChange={(event) => updateTeacher(index, { name: event.target.value })} /></div>
+            <div><Label htmlFor={`${teacher.key}-subject`} className="mb-1 sm:sr-only">Disciplina</Label><Input id={`${teacher.key}-subject`} list={subjectListId} autoComplete="off" placeholder="Digite ou selecione" value={teacher.subjectName} aria-invalid={subjectIsInvalid || subjectIsDuplicated} onChange={(event) => updateTeacher(index, { subjectName: event.target.value })} onKeyDown={(event) => { if (event.key === "Tab") completeSubjectOnTab(index); if (event.key === "Enter") { event.preventDefault(); const resolved = resolveSubjectSuggestion(index); if (resolved && normalizeSubjectOption(teacher.subjectName) !== normalizeSubjectOption(resolved.display_name)) { updateTeacher(index, { subjectName: resolved.display_name }); } const resolvedId = resolved?.id ?? selectedSubjectIds[index]; const duplicate = resolvedId !== null && selectedSubjectIds.some((id, idx) => idx !== index && id === resolvedId); if (index === teachers.length - 1) { if (teacher.name.trim() && resolvedId && !duplicate) addTeacher(); } else { const nextTeacher = teachers[index + 1]; if (nextTeacher) nameInputRefs.current[nextTeacher.key]?.focus(); } } }} />{subjectIsInvalid && <p className="mt-1 text-sm text-destructive">Selecione uma disciplina válida da lista.</p>}{subjectIsDuplicated && <p className="mt-1 text-sm text-destructive">Esta disciplina já foi informada.</p>}</div>
             <Button type="button" variant="ghost" size="icon" className="self-end justify-self-end sm:self-start" tabIndex={-1} disabled={teachers.length === 1 || saving} aria-label="Remover professor" onClick={() => setTeachers((current) => current.filter((_, teacherIndex) => teacherIndex !== index))}><Trash2 className="h-4 w-4" /></Button>
           </div>;
         })}</div>
@@ -722,6 +956,9 @@ function ParticipantsEditor({ data, councilId, classId, reload, setOperationPend
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const teacherSaveSequenceRef = useRef(0);
+  const participantNameRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const pendingFocusIndexRef = useRef<number | null>(null);
+  const teacherInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const suggestionListId = `class-teachers-${classId}`;
   useEffect(() => {
     setParticipants((current) => JSON.stringify(current) === JSON.stringify(previousServerParticipantsRef.current) ? serverParticipants : current);
@@ -731,6 +968,22 @@ function ParticipantsEditor({ data, councilId, classId, reload, setOperationPend
     setTeacherNames((current) => JSON.stringify(current) === JSON.stringify(previousServerTeacherNamesRef.current) ? serverTeacherNames : current);
     previousServerTeacherNamesRef.current = serverTeacherNames;
   }, [serverTeacherNames]);
+  useEffect(() => {
+    const focusIndex = pendingFocusIndexRef.current;
+    if (focusIndex === null) return;
+    const input = participantNameRefs.current[focusIndex];
+    if (input) {
+      pendingFocusIndexRef.current = null;
+      input.focus();
+    }
+  }, [participants.length]);
+
+  function addParticipantRow() {
+    setParticipants((current) => {
+      pendingFocusIndexRef.current = current.length;
+      return [...current, { name: "", roleOrSubject: "" }];
+    });
+  }
   const teacherSuggestions = useMemo(() => [...new Map(Object.values(teacherNames)
     .map((name) => name.trim())
     .filter(Boolean)
@@ -760,7 +1013,7 @@ function ParticipantsEditor({ data, councilId, classId, reload, setOperationPend
     } finally { setOperationPending(operationId, false); }
   }
 
-  return <div className="grid gap-6 lg:grid-cols-2"><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">Participantes da turma</h2><p className="mt-1 text-sm text-muted-foreground">É necessário ao menos um participante para concluir. Ao digitar, os professores informados ao lado aparecem como sugestão.</p><datalist id={suggestionListId}>{teacherSuggestions.map((name) => <option key={name} value={name} />)}</datalist><div className="mt-4 space-y-3">{participants.map((item, index) => <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2"><Input list={teacherSuggestions.length ? suggestionListId : undefined} autoComplete="off" disabled={data.readOnly} placeholder="Nome obrigatório" value={item.name} onChange={(event) => setParticipants((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, name: event.target.value } : value))} /><Input disabled={data.readOnly} placeholder="Disciplina/função" value={item.roleOrSubject} onChange={(event) => setParticipants((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, roleOrSubject: event.target.value } : value))} /><Button disabled={data.readOnly} variant="ghost" size="icon" onClick={() => setParticipants((current) => current.filter((_, itemIndex) => itemIndex !== index))}><Trash2 className="h-4 w-4" /></Button></div>)}</div>{!data.readOnly && <div className="mt-4 flex gap-2"><Button variant="outline" onClick={() => setParticipants((current) => [...current, { name: "", roleOrSubject: "" }])}><Plus className="h-4 w-4" />Adicionar</Button><Button onClick={save} disabled={saving || participants.some((item) => !item.name.trim())}><Save className="h-4 w-4" />{saving ? "Salvando" : "Salvar participantes"}</Button></div>}{error && <p className="mt-3 text-sm text-destructive">{error}</p>}</section><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">Professores por disciplina</h2><div className="mt-4 space-y-3">{data.subjects.map((subject) => <div key={subject.id} className="grid gap-1"><Label htmlFor={subject.id}>{subject.display_name}</Label><Input id={subject.id} disabled={data.readOnly} value={teacherNames[subject.id] ?? ""} placeholder="Nome opcional" onChange={(event) => setTeacherNames((current) => ({ ...current, [subject.id]: event.target.value }))} onBlur={() => void saveTeacher(subject.id)} /></div>)}</div></section></div>;
+  return <div className="grid gap-6 lg:grid-cols-2"><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">Participantes da turma</h2><p className="mt-1 text-sm text-muted-foreground">É necessário ao menos um participante para concluir. Ao digitar, os professores informados ao lado aparecem como sugestão.</p><datalist id={suggestionListId}>{teacherSuggestions.map((name) => <option key={name} value={name} />)}</datalist><div className="mt-4 space-y-3">{participants.map((item, index) => <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2"><Input ref={(element) => { participantNameRefs.current[index] = element; }} list={teacherSuggestions.length ? suggestionListId : undefined} autoComplete="off" disabled={data.readOnly} placeholder="Nome obrigatório" value={item.name} onChange={(event) => setParticipants((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, name: event.target.value } : value))} /><Input disabled={data.readOnly} placeholder="Disciplina/função" value={item.roleOrSubject} onChange={(event) => setParticipants((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, roleOrSubject: event.target.value } : value))} onKeyDown={(event) => { if (event.key !== "Enter" || data.readOnly) return; event.preventDefault(); if (index === participants.length - 1) { addParticipantRow(); } else { participantNameRefs.current[index + 1]?.focus(); } }} /><Button disabled={data.readOnly} variant="ghost" size="icon" tabIndex={-1} onClick={() => setParticipants((current) => current.filter((_, itemIndex) => itemIndex !== index))}><Trash2 className="h-4 w-4" /></Button></div>)}</div>{!data.readOnly && <div className="mt-4 flex gap-2"><Button variant="outline" onClick={addParticipantRow}><Plus className="h-4 w-4" />Adicionar</Button><Button onClick={save} disabled={saving || participants.some((item) => !item.name.trim())}><Save className="h-4 w-4" />{saving ? "Salvando" : "Salvar participantes"}</Button></div>}{error && <p className="mt-3 text-sm text-destructive">{error}</p>}</section><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">Professores por disciplina</h2><div className="mt-4 space-y-3">{data.subjects.map((subject, subjectIndex) => <div key={subject.id} className="grid gap-1"><Label htmlFor={subject.id}>{subject.display_name}</Label><Input ref={(element) => { teacherInputRefs.current[subjectIndex] = element; }} id={subject.id} disabled={data.readOnly} value={teacherNames[subject.id] ?? ""} placeholder="Nome opcional" onChange={(event) => setTeacherNames((current) => ({ ...current, [subject.id]: event.target.value }))} onBlur={() => void saveTeacher(subject.id)} onKeyDown={(event) => { if (event.key !== "Enter" || data.readOnly) return; event.preventDefault(); teacherInputRefs.current[subjectIndex + 1]?.focus(); }} /></div>)}</div></section></div>;
 }
 
 function ClassVisualizations({ data }: { data: ClassWorkspaceData }) { const max=Math.max(1,...data.visualizations.distribution.map((item)=>item.students)); return <div className="grid gap-6 lg:grid-cols-2"><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">Disciplinas com nota abaixo de 6,0 por estudante</h2><div className="mt-5 space-y-3">{data.visualizations.distribution.map((item)=><div key={item.count} className="grid grid-cols-[90px_1fr_35px] items-center gap-3 text-sm"><span>{item.count} disciplinas</span><div className="h-3 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{width:`${(item.students/max)*100}%`}}/></div><strong>{item.students}</strong></div>)}</div></section><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">Evolução em relação ao bimestre anterior</h2><div className="mt-5 grid grid-cols-2 gap-3">{[["Melhoraram",data.visualizations.evolution.improved],["Estáveis",data.visualizations.evolution.stable],["Pioraram",data.visualizations.evolution.worsened],["Sem comparação",data.visualizations.evolution.unavailable]].map(([label,value])=><div key={String(label)} className="rounded-xl bg-muted/60 p-4"><p className="text-2xl font-bold">{value}</p><p className="text-sm text-muted-foreground">{label}</p></div>)}</div></section></div>; }

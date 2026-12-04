@@ -57,7 +57,7 @@ export default function OccurrencesPage() {
     setFormTarget(null);
   }
 
-  return <main className="mx-auto flex min-h-[calc(100svh-4.5rem)] w-full max-w-7xl flex-col p-4 py-8 sm:p-6 lg:p-8">
+  return <main className="mx-auto flex min-h-[calc(100svh-4.5rem)] w-full max-w-7xl flex-col px-4 py-8 sm:px-6 lg:px-8 min-[1800px]:max-w-[1600px] min-[2400px]:max-w-[1800px]">
     <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end"><div><p className="text-sm font-bold uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">Acompanhamento escolar</p><h1 className="mt-2 text-3xl font-black tracking-tight">Ocorrências</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">Consulte e registre fatos vinculados a estudantes ou turmas, organizados por ano letivo.</p></div><OccurrenceCreateMenu disabled={!contextQuery.data?.classes.length} onSelect={setFormTarget} /></header>
 
     <section className="mt-6 rounded-2xl border bg-white p-4 shadow-sm dark:bg-slate-900 sm:p-5"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2"><SlidersHorizontal className="size-4 text-amber-700 dark:text-amber-300" /><div><h2 className="text-sm font-bold">Filtrar registros</h2><p className="text-sm text-muted-foreground">Refine a lista por período, tipo ou contexto.</p></div></div>{hasActiveFilters ? <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>Limpar filtros</Button> : null}</div><div className="mt-4 flex flex-wrap items-end gap-3">

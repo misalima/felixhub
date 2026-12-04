@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/tooltip";
 import { councilFetch } from "@/lib/class-council/client";
 import { BEHAVIOR_LABELS } from "@/lib/class-council/constants";
+import { finalStatusLabel } from "@/lib/class-council/finalCouncil";
 import { subjectAbbreviation } from "@/lib/class-council/presentation";
 import {
   STUDENT_OCCURRENCE_CATEGORIES,
@@ -1163,6 +1164,54 @@ function SummaryCard({
 }
 
 function StatusOverview({ item }: { item: StudentCouncilHistoryItem }) {
+  if (item.council.term === 4 && item.finalEvaluation) {
+    const finalEval = item.finalEvaluation;
+    const statusText = `${finalStatusLabel(finalEval.status, finalEval.gradeLevel)}${finalEval.approvedWithAdjustment ? " (com ajuste)" : ""}`;
+    const certaintyText = finalEval.certainty === "defined"
+      ? "Resultado definido"
+      : finalEval.status === "no_result"
+        ? "Aguardando lançamento de notas"
+        : finalEval.hasHardFinal
+          ? "Indefinido · exige nota > 8,5 na final"
+          : "Indefinido · depende da recuperação final";
+    return (
+      <div className="mt-6 grid gap-3 md:grid-cols-3">
+        <StatusItem
+          icon={GraduationCap}
+          label="Resultado final (4º bimestre)"
+          value={statusText}
+          detail={`${certaintyText}${finalEval.reasonLabel ? ` · ${finalEval.reasonLabel}` : ""}${finalEval.isManualOverride ? " · Definido manualmente" : ""}`}
+        />
+        <StatusItem
+          icon={Clock3}
+          label="Frequência e vínculo no conselho"
+          value={STUDENT_SITUATION_LABELS[item.enrollment.attendanceSituation]}
+          detail={
+            item.snapshot.attendanceRate === null
+              ? "Frequência numérica não informada."
+              : `${item.snapshot.attendanceRate.toLocaleString("pt-BR")}% de frequência no relatório${item.snapshot.enrollmentStatus ? ` · ${item.snapshot.enrollmentStatus}` : ""}.`
+          }
+        />
+        <StatusItem
+          icon={CheckCircle2}
+          label="Pendências e ajustes"
+          value={
+            finalEval.pendingSubjects.length > 0
+              ? `${finalEval.pendingSubjects.length} ${finalEval.pendingSubjects.length === 1 ? "disciplina pendente" : "disciplinas pendentes"}`
+              : "Sem pendências"
+          }
+          detail={
+            finalEval.adjustmentSubjects.length > 0
+              ? `${finalEval.adjustmentSubjects.length} ${finalEval.adjustmentSubjects.length === 1 ? "disciplina marcada" : "disciplinas marcadas"} para ajuste de nota${finalEval.finalExamSubjects.length > 0 ? ` · ${finalEval.finalExamSubjects.length} na final` : ""}.`
+              : finalEval.finalExamSubjects.length > 0
+                ? `${finalEval.finalExamSubjects.length} ${finalEval.finalExamSubjects.length === 1 ? "disciplina" : "disciplinas"} em recuperação final.`
+                : "Nenhuma disciplina pendente ou marcada para ajuste."
+          }
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="mt-6 grid gap-3 md:grid-cols-3">
       <StatusItem
@@ -1346,6 +1395,62 @@ function SubjectTable({ item }: { item: StudentCouncilHistoryItem }) {
 }
 
 function CouncilRecords({ item }: { item: StudentCouncilHistoryItem }) {
+  if (item.council.term === 4 && item.finalEvaluation) {
+    const finalEval = item.finalEvaluation;
+    return (
+      <aside>
+        <h3 className="font-extrabold">Fechamento do ano letivo</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Deliberações e encaminhamentos do conselho final.
+        </p>
+        <div className="mt-3 space-y-3">
+          <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 dark:border-sky-900 dark:bg-sky-950/25">
+            <strong className="text-sm text-sky-950 dark:text-sky-100">Observações para o próximo ano</strong>
+            <p className={`mt-2 whitespace-pre-wrap text-sm leading-5 ${item.enrollment.nextYearNotes ? "text-foreground" : "text-muted-foreground"}`}>
+              {item.enrollment.nextYearNotes || "Nenhuma observação registrada para o próximo ano."}
+            </p>
+          </div>
+          {finalEval.pendingSubjects.length > 0 && (
+            <div className="rounded-2xl border p-4">
+              <strong className="text-sm">
+                {finalEval.status === "partial_progression" ? "Disciplinas em Progressão Parcial" : "Disciplinas pendentes / reprovadas"}
+              </strong>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {finalEval.pendingSubjects.map((subject) => (
+                  <li key={subject.subjectId} className="flex items-center justify-between gap-2">
+                    <span>{subject.subjectName}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {subject.rawStatus === "final_exam" && subject.requiredFinalExamGrade !== null
+                        ? `Rec. Final (precisa ${subject.requiredFinalExamGrade.toLocaleString("pt-BR", { minimumFractionDigits: 1 })})`
+                        : subject.rawStatus === "no_result"
+                          ? "Sem resultado"
+                          : "Reprovado"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {finalEval.adjustmentSubjects.length > 0 && (
+            <div className="rounded-2xl border p-4">
+              <strong className="text-sm">Disciplinas com ajuste de nota</strong>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {finalEval.adjustmentSubjects.map((subject) => (
+                  <li key={subject.subjectId} className="flex items-center justify-between gap-2">
+                    <span>{subject.subjectName}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {subject.adjustmentSource === "itinerary" ? "Itinerário" : "Conselho"} · faltam {subject.missingPoints.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} pts
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside>
       <h3 className="font-extrabold">Registros do conselho</h3>

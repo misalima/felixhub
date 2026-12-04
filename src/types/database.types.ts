@@ -170,11 +170,13 @@ export type Database = {
           display_name: string
           editing_by: string | null
           editing_expires_at: string | null
+          final_summary: string | null
           general_difficulties: string | null
           grade_label: string
           grade_level: number | null
           id: string
           learning_aspects: string | null
+          next_year_observations: string | null
           official_code: string
           row_version: number
           shift: string
@@ -194,11 +196,13 @@ export type Database = {
           display_name: string
           editing_by?: string | null
           editing_expires_at?: string | null
+          final_summary?: string | null
           general_difficulties?: string | null
           grade_label: string
           grade_level?: number | null
           id?: string
           learning_aspects?: string | null
+          next_year_observations?: string | null
           official_code: string
           row_version?: number
           shift: string
@@ -218,11 +222,13 @@ export type Database = {
           display_name?: string
           editing_by?: string | null
           editing_expires_at?: string | null
+          final_summary?: string | null
           general_difficulties?: string | null
           grade_label?: string
           grade_level?: number | null
           id?: string
           learning_aspects?: string | null
+          next_year_observations?: string | null
           official_code?: string
           row_version?: number
           shift?: string
@@ -276,7 +282,9 @@ export type Database = {
           created_at: string
           created_by: string
           discussed: boolean
+          final_result_override: string | null
           id: string
+          next_year_notes: string | null
           pedagogical_observation: string | null
           positive_notes: string | null
           student_id: string
@@ -290,7 +298,9 @@ export type Database = {
           created_at?: string
           created_by: string
           discussed?: boolean
+          final_result_override?: string | null
           id?: string
+          next_year_notes?: string | null
           pedagogical_observation?: string | null
           positive_notes?: string | null
           student_id: string
@@ -304,7 +314,9 @@ export type Database = {
           created_at?: string
           created_by?: string
           discussed?: boolean
+          final_result_override?: string | null
           id?: string
+          next_year_notes?: string | null
           pedagogical_observation?: string | null
           positive_notes?: string | null
           student_id?: string
@@ -827,15 +839,76 @@ export type Database = {
           },
         ]
       }
+      class_council_grade_adjustments: {
+        Row: {
+          created_at: string
+          created_by: string
+          enrollment_id: string
+          id: string
+          subject_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by: string
+          enrollment_id: string
+          id?: string
+          subject_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          enrollment_id?: string
+          id?: string
+          subject_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "class_council_grade_adjustments_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_grade_adjustments_enrollment_id_fkey"
+            columns: ["enrollment_id"]
+            isOneToOne: false
+            referencedRelation: "class_council_enrollments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_grade_adjustments_subject_id_fkey"
+            columns: ["subject_id"]
+            isOneToOne: false
+            referencedRelation: "class_council_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_grade_adjustments_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       class_councils: {
         Row: {
           archived_at: string | null
           completed_at: string | null
           completed_by: string | null
+          consider_formative_itineraries: boolean
           created_at: string
           created_by: string
           criteria: Json
           current_import_id: string | null
+          flow_target_rate: number | null
           id: string
           meeting_date: string
           offering: string
@@ -849,10 +922,12 @@ export type Database = {
           archived_at?: string | null
           completed_at?: string | null
           completed_by?: string | null
+          consider_formative_itineraries?: boolean
           created_at?: string
           created_by: string
           criteria?: Json
           current_import_id?: string | null
+          flow_target_rate?: number | null
           id?: string
           meeting_date: string
           offering: string
@@ -866,10 +941,12 @@ export type Database = {
           archived_at?: string | null
           completed_at?: string | null
           completed_by?: string | null
+          consider_formative_itineraries?: boolean
           created_at?: string
           created_by?: string
           criteria?: Json
           current_import_id?: string | null
+          flow_target_rate?: number | null
           id?: string
           meeting_date?: string
           offering?: string

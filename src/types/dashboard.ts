@@ -1,4 +1,4 @@
-import type { AttendanceSituation, StudentAlerts } from "@/types/class-council";
+import type { AttendanceSituation, FinalCouncilSummary, StudentAlerts } from "@/types/class-council";
 import type { ProjectedFlowStatus, ProjectedFlowSummary } from "@/lib/class-council/calculateFlow";
 import type { StudentOccurrenceSummary } from "@/types/student-occurrence";
 
@@ -118,6 +118,10 @@ export type PedagogicalDashboardData = {
     overall: ProjectedFlowSummary;
     byGrade: DashboardFlowBreakdown[];
     byClass: DashboardFlowBreakdown[];
+    isFinalCouncil?: boolean;
+    considerFormativeItineraries?: boolean;
+    flowTargetRate?: number | null;
+    finalSummary?: FinalCouncilSummary | null;
   };
   students: DashboardStudent[];
 };

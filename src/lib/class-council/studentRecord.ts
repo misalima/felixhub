@@ -1,4 +1,4 @@
-import type { ActivitiesStatus, AttendanceSituation } from "@/types/class-council";
+import type { ActivitiesStatus, AttendanceSituation, FinalResultOverride } from "@/types/class-council";
 
 export type StudentRecordContent = {
   discussed?: boolean;
@@ -7,6 +7,9 @@ export type StudentRecordContent = {
   pedagogicalObservation?: string | null;
   positiveNotes?: string | null;
   behaviors?: readonly unknown[];
+  finalResultOverride?: FinalResultOverride | null;
+  nextYearNotes?: string | null;
+  gradeAdjustmentSubjectIds?: readonly string[];
 };
 
 export function hasPedagogicalContent(content: StudentRecordContent): boolean {
@@ -15,7 +18,10 @@ export function hasPedagogicalContent(content: StudentRecordContent): boolean {
     || (content.attendanceSituation && content.attendanceSituation !== "regular")
     || content.pedagogicalObservation?.trim()
     || content.positiveNotes?.trim()
-    || content.behaviors?.length,
+    || content.behaviors?.length
+    || content.finalResultOverride
+    || content.nextYearNotes?.trim()
+    || content.gradeAdjustmentSubjectIds?.length,
   );
 }
 

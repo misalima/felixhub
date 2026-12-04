@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { SCHOOL_LOCATION, SCHOOL_NAME } from "@/constants/main/school";
 import { BEHAVIOR_LABELS } from "@/lib/class-council/constants";
 import { compareStudentReportOrder } from "@/lib/class-council/calculateAlerts";
+import { evaluateFinalStudent, finalStatusLabel, finalSubjectStatusLabel } from "@/lib/class-council/finalCouncil";
+import { shortSubjectName } from "@/lib/class-council/presentation";
 import { STUDENT_SITUATION_LABELS } from "@/lib/students/situations";
 import type { ClassWorkspaceData } from "@/types/class-council";
 
@@ -57,6 +59,24 @@ function evolutionText(student: WorkspaceStudent) {
 }
 
 function StudentPrintPage({ data, student, pageNumber, pageCount }: { data: ClassWorkspaceData; student: WorkspaceStudent; pageNumber: number; pageCount: number }) {
+  const isFinalTerm = data.council.term === 4;
+  const finalEvaluation = isFinalTerm
+    ? evaluateFinalStudent({
+        gradeLevel: data.class.grade_level ?? null,
+        attendanceRate: student.attendanceRate,
+        enrollmentStatus: student.enrollmentStatus,
+        attendanceSituation: student.attendanceSituation,
+        finalResultOverride: student.finalResultOverride ?? null,
+        manualAdjustmentSubjectIds: student.gradeAdjustmentSubjectIds ?? [],
+        results: student.results.map((item) => ({
+          subjectId: item.subject_id,
+          subjectName: item.subjectName,
+          term: item.term,
+          grade: item.grade,
+          gradeMarker: item.grade_marker,
+        })),
+      }, { considerFormativeItineraries: Boolean(data.council.consider_formative_itineraries) })
+    : null;
   const visibleTerms = Array.from({ length: data.council.term }, (_, index) => index + 1);
   const subjects = [...new Map(student.results.map((result) => [result.subject_id, result.subjectName])).entries()]
     .map(([id, name]) => ({ id, name }))
@@ -89,8 +109,38 @@ function StudentPrintPage({ data, student, pageNumber, pageCount }: { data: Clas
 
     <div className="mt-3 grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-4">
       <section className="min-w-0">
-        <h3 className="border-b border-slate-300 pb-1 text-[10px] font-bold uppercase tracking-wide">Notas e faltas</h3>
-        {subjects.length ? <table className="mt-1.5 w-full table-fixed border-collapse text-[8px] leading-tight">
+        <h3 className="border-b border-slate-300 pb-1 text-[10px] font-bold uppercase tracking-wide">{isFinalTerm ? "Resultados anuais por disciplina" : "Notas e faltas"}</h3>
+        {isFinalTerm && finalEvaluation ? (
+          finalEvaluation.subjects.length ? <table className="mt-1.5 w-full border-collapse text-[7.5px] leading-tight">
+            <thead>
+              <tr className="bg-slate-100 text-left">
+                <th className="border border-slate-300 px-1 py-1">Disciplina</th>
+                <th className="border border-slate-300 px-1 py-1 text-center">1º</th>
+                <th className="border border-slate-300 px-1 py-1 text-center">2º</th>
+                <th className="border border-slate-300 px-1 py-1 text-center">3º</th>
+                <th className="border border-slate-300 px-1 py-1 text-center">4º</th>
+                <th className="border border-slate-300 px-1 py-1 text-center">Méd.</th>
+                <th className="border border-slate-300 px-1 py-1 text-center">Final</th>
+                <th className="border border-slate-300 px-1 py-1 text-center">Situação</th>
+              </tr>
+            </thead>
+            <tbody>
+              {finalEvaluation.subjects.map((subject, index) => (
+                <tr key={subject.subjectId} className={index % 2 ? "bg-slate-50" : "bg-white"}>
+                  <td className="border border-slate-300 px-1 py-1 font-medium">{shortSubjectName(subject.subjectName)}</td>
+                  {[1, 2, 3, 4].map((t) => {
+                    const res = student.results.find((item) => item.subject_id === subject.subjectId && item.term === t);
+                    const low = typeof res?.grade === "number" && res.grade < 6;
+                    return <td key={t} className={`border border-slate-300 px-0.5 py-1 text-center ${low ? "text-rose-700 font-semibold" : ""}`}>{formatGrade(res)}</td>;
+                  })}
+                  <td className="border border-slate-300 px-0.5 py-1 text-center font-semibold">{subject.annualAverage === null ? "-" : subject.annualAverage.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
+                  <td className="border border-slate-300 px-0.5 py-1 text-center">{subject.rawStatus === "final_exam" && subject.requiredFinalExamGrade !== null ? subject.requiredFinalExamGrade.toLocaleString("pt-BR", { minimumFractionDigits: 1 }) : "-"}</td>
+                  <td className="border border-slate-300 px-1 py-1 text-center">{finalSubjectStatusLabel(subject)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table> : <p className="mt-2 text-[9px] italic text-slate-500">Nenhum resultado acadêmico disponível.</p>
+        ) : subjects.length ? <table className="mt-1.5 w-full table-fixed border-collapse text-[8px] leading-tight">
           <colgroup><col className="w-[42%]" />{visibleTerms.map((term) => <col key={term} />)}</colgroup>
           <thead><tr className="bg-slate-100 text-left"><th className="border border-slate-300 px-1.5 py-1.5">Disciplina</th>{visibleTerms.map((term) => <th key={term} className="border border-slate-300 px-1 py-1.5 text-center">{term}º bim.</th>)}</tr></thead>
           <tbody>{subjects.map((subject, index) => <tr key={subject.id} className={index % 2 ? "bg-slate-50" : "bg-white"}>
@@ -106,6 +156,64 @@ function StudentPrintPage({ data, student, pageNumber, pageCount }: { data: Clas
       </section>
 
       <section className="min-w-0 space-y-3">
+        {isFinalTerm && finalEvaluation ? (
+          <>
+            <div>
+              <h3 className="border-b border-slate-300 pb-1 text-[10px] font-bold uppercase tracking-wide">Resultado do Conselho Final</h3>
+              <div className="mt-1.5 space-y-1.5 text-[9px] leading-relaxed">
+                <p className="text-[11px] font-bold">
+                  {finalStatusLabel(finalEvaluation.status, finalEvaluation.gradeLevel)}
+                  {finalEvaluation.approvedWithAdjustment ? " (com ajuste de nota)" : ""}
+                </p>
+                <p className="text-slate-600">
+                  {finalEvaluation.certainty === "defined"
+                    ? "Resultado definido"
+                    : finalEvaluation.status === "no_result"
+                      ? "Aguardando lançamento de notas"
+                      : "Resultado indefinido (depende da recuperação final)"}
+                  {finalEvaluation.reasonLabel ? ` · ${finalEvaluation.reasonLabel}` : ""}
+                </p>
+                <p><strong>Vínculo:</strong> {STUDENT_SITUATION_LABELS[student.attendanceSituation]}</p>
+              </div>
+            </div>
+            {finalEvaluation.pendingSubjects.length > 0 && (
+              <div>
+                <h3 className="border-b border-slate-300 pb-1 text-[10px] font-bold uppercase tracking-wide">
+                  {finalEvaluation.status === "partial_progression" ? "Disciplinas em Progressão Parcial" : "Disciplinas pendentes / reprovadas"}
+                </h3>
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-3.5 text-[8.5px]">
+                  {finalEvaluation.pendingSubjects.map((s) => (
+                    <li key={s.subjectId}>
+                      <strong>{shortSubjectName(s.subjectName)}</strong>:{" "}
+                      {s.rawStatus === "final_exam" && s.requiredFinalExamGrade !== null
+                        ? `Rec. Final (precisa ${s.requiredFinalExamGrade.toLocaleString("pt-BR", { minimumFractionDigits: 1 })})`
+                        : s.rawStatus === "no_result" ? "Sem resultado" : "Reprovado (< 12 pts)"}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {finalEvaluation.adjustmentSubjects.length > 0 && (
+              <div>
+                <h3 className="border-b border-slate-300 pb-1 text-[10px] font-bold uppercase tracking-wide">Disciplinas para ajuste de nota</h3>
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-3.5 text-[8.5px]">
+                  {finalEvaluation.adjustmentSubjects.map((s) => (
+                    <li key={s.subjectId}>
+                      <strong>{shortSubjectName(s.subjectName)}</strong> ({s.adjustmentSource === "itinerary" ? "Itinerário" : "Conselho"}) · faltam {s.missingPoints.toLocaleString("pt-BR", { minimumFractionDigits: 1 })} pts
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div>
+              <h3 className="border-b border-slate-300 pb-1 text-[10px] font-bold uppercase tracking-wide">Observações para o próximo ano</h3>
+              <p className="mt-1.5 whitespace-pre-wrap text-[9px] leading-relaxed text-slate-700">
+                {student.nextYearNotes?.trim() || "Nenhuma observação registrada para o próximo ano."}
+              </p>
+            </div>
+          </>
+        ) : (
+        <>
         <div>
           <h3 className="border-b border-slate-300 pb-1 text-[10px] font-bold uppercase tracking-wide">Síntese acadêmica</h3>
           <div className="mt-1.5 space-y-1 text-[9px] leading-relaxed">
@@ -136,6 +244,8 @@ function StudentPrintPage({ data, student, pageNumber, pageCount }: { data: Clas
             {intervention.cancellation_reason && <p className="mt-0.5"><strong>Motivo do cancelamento:</strong> {intervention.cancellation_reason}</p>}
           </div>)}</div> : <p className="mt-1.5 text-[9px] italic text-slate-500">Nenhuma intervenção individual registrada.</p>}
         </div>
+        </>
+        )}
       </section>
     </div>
 

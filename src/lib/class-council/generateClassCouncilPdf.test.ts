@@ -53,4 +53,76 @@ describe("generateClassCouncilPdf", () => {
       writeFileSync(outputPath, pdf);
     }
   });
+
+  it("gera o PDF de decisões do Conselho Final no 4º bimestre", async () => {
+    const data: ClassCouncilPdfData = {
+      ...sampleData(),
+      council: {
+        term: 4,
+        school_year: 2026,
+        meeting_date: "2026-12-10",
+        consider_formative_itineraries: false,
+        flow_target_rate: 90,
+      },
+      class: {
+        ...sampleData().class,
+        grade_level: 1,
+        final_summary: "Turma evoluiu bem no último bimestre.",
+        next_year_observations: "Manter acompanhamento em Matemática na 2ª série.",
+      },
+      students: [
+        {
+          enrollmentNumber: "2026001",
+          name: "ESTUDANTE APROVADO",
+          isPcd: false,
+          attendanceRate: 94,
+          attendanceSituation: "regular",
+          discussed: true,
+          activitiesStatus: "not_informed",
+          pedagogicalObservation: null,
+          positiveNotes: null,
+          nextYearNotes: "Indicado para turma matutina.",
+          gradeAdjustmentSubjectIds: [],
+          results: [
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 1, grade: 7, grade_marker: null },
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 2, grade: 7, grade_marker: null },
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 3, grade: 6, grade_marker: null },
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 4, grade: 6, grade_marker: null },
+          ],
+          alerts: { atRisk: false, reasons: [] },
+          behaviors: [],
+          interventions: [],
+        },
+        {
+          enrollmentNumber: "2026002",
+          name: "ESTUDANTE PROGRESSAO",
+          isPcd: false,
+          attendanceRate: 88,
+          attendanceSituation: "regular",
+          discussed: true,
+          activitiesStatus: "not_informed",
+          pedagogicalObservation: null,
+          positiveNotes: null,
+          gradeAdjustmentSubjectIds: ["tac"],
+          results: [
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 1, grade: 5, grade_marker: null },
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 2, grade: 5, grade_marker: null },
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 3, grade: 5, grade_marker: null },
+            { subject_id: "mat", subjectName: "MATEMÁTICA", term: 4, grade: 5, grade_marker: null },
+            { subject_id: "tac", subjectName: "TEMAS DE APROFUNDAMENTO CURRICULAR (TAC)", term: 1, grade: 4, grade_marker: null },
+            { subject_id: "tac", subjectName: "TEMAS DE APROFUNDAMENTO CURRICULAR (TAC)", term: 2, grade: 4, grade_marker: null },
+            { subject_id: "tac", subjectName: "TEMAS DE APROFUNDAMENTO CURRICULAR (TAC)", term: 3, grade: 4, grade_marker: null },
+            { subject_id: "tac", subjectName: "TEMAS DE APROFUNDAMENTO CURRICULAR (TAC)", term: 4, grade: 4, grade_marker: null },
+          ],
+          alerts: { atRisk: false, reasons: [] },
+          behaviors: [],
+          interventions: [],
+        },
+      ],
+    };
+    const pdf = await generateClassCouncilPdf(data);
+    expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+    expect(pdf.length).toBeGreaterThan(2_000);
+    expect(classCouncilPdfFileName(data)).toBe("Conselho de Classe - 4º Bimestre 2026 - Turma 1MA.pdf");
+  });
 });

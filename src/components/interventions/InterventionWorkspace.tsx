@@ -69,7 +69,7 @@ function interventionOriginLabel(item: InterventionReportItem) {
 }
 
 function InterventionWorkspaceSkeleton() {
-  return <main aria-label="Carregando intervenções" className="mx-auto w-full max-w-7xl p-4 py-8 sm:p-6 lg:p-8">
+  return <main aria-label="Carregando intervenções" className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8 min-[1800px]:max-w-[1600px] min-[2400px]:max-w-[1800px]">
     <Skeleton className="mb-6 h-4 w-36" />
     <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end"><div className="space-y-3"><Skeleton className="h-4 w-48" /><Skeleton className="h-9 w-56" /><Skeleton className="h-4 w-[38rem] max-w-full" /></div><Skeleton className="h-11 w-72 max-w-full rounded-xl" /></div>
     <section className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{Array.from({ length: 5 }, (_, index) => <div key={index} className="rounded-2xl border bg-white p-4 dark:bg-slate-900"><Skeleton className="size-9 rounded-xl" /><Skeleton className="mt-3 h-7 w-14" /><Skeleton className="mt-2 h-3 w-24" /></div>)}</section>

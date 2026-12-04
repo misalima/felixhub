@@ -2,22 +2,27 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import PDFDocument from "pdfkit";
 import { BEHAVIOR_LABELS } from "@/lib/class-council/constants";
+import { evaluateFinalStudent, finalStatusLabel, summarizeFinalCouncil } from "@/lib/class-council/finalCouncil";
+import { shortSubjectName } from "@/lib/class-council/presentation";
 import { SCHOOL_LOCATION, SCHOOL_NAME, SCHOOL_SHORT_NAME } from "@/constants/main/school";
-import type { BehaviorCategory } from "@/types/class-council";
+import type { AttendanceSituation, BehaviorCategory, FinalResultOverride } from "@/types/class-council";
 
 type PdfIntervention = { description: string; responsible_name: string | null; due_date: string | null };
 export type ClassCouncilPdfData = {
-  council: { term: number; school_year: number; meeting_date: string };
+  council: { term: number; school_year: number; meeting_date: string; consider_formative_itineraries?: boolean; flow_target_rate?: number | null };
   class: {
     display_name: string;
     official_code: string;
+    grade_level?: number | null;
     class_strengths: string | null;
     general_difficulties: string | null;
     behavior_and_coexistence: string | null;
     learning_aspects: string | null;
     collective_strategies: string | null;
+    final_summary?: string | null;
+    next_year_observations?: string | null;
   };
-  subjects: Array<{ display_name: string; teacher_name: string | null }>;
+  subjects: Array<{ id?: string; display_name: string; teacher_name: string | null }>;
   participants: Array<{ name: string; role_or_subject: string | null }>;
   classInterventions: PdfIntervention[];
   students: Array<{
@@ -25,10 +30,16 @@ export type ClassCouncilPdfData = {
     name: string;
     isPcd: boolean;
     attendanceRate: number | null;
+    enrollmentStatus?: string | null;
+    attendanceSituation?: AttendanceSituation;
     discussed: boolean;
     activitiesStatus: string;
     pedagogicalObservation: string | null;
     positiveNotes: string | null;
+    finalResultOverride?: FinalResultOverride | null;
+    nextYearNotes?: string | null;
+    gradeAdjustmentSubjectIds?: string[];
+    results?: Array<{ subject_id: string; subjectName: string; term: number; grade: number | null; grade_marker: string | null }>;
     alerts: { atRisk: boolean; reasons: string[] };
     behaviors: Array<{ category: string; description: string | null }>;
     interventions: PdfIntervention[];
@@ -180,6 +191,147 @@ export async function generateClassCouncilPdf(data: ClassCouncilPdfData): Promis
   doc.y = headerTop + 70;
   doc.moveTo(PAGE_MARGIN, doc.y).lineTo(PAGE_MARGIN + contentWidth, doc.y).strokeColor(COLORS.ink).lineWidth(1.2).stroke();
   doc.moveDown(0.75);
+
+  // Indicadores e conteúdo específico do 4º bimestre (Conselho Final).
+  if (data.council.term === 4) {
+    const gradeLevel = data.class.grade_level === 1 || data.class.grade_level === 2 || data.class.grade_level === 3 ? data.class.grade_level : null;
+    const isThirdGrade = gradeLevel === 3;
+    const considerItineraries = Boolean(data.council.consider_formative_itineraries);
+    const evaluated = data.students
+      .map((student) => ({
+        student,
+        evaluation: evaluateFinalStudent({
+          gradeLevel,
+          attendanceRate: student.attendanceRate,
+          enrollmentStatus: student.enrollmentStatus ?? null,
+          attendanceSituation: student.attendanceSituation ?? "regular",
+          finalResultOverride: student.finalResultOverride ?? null,
+          manualAdjustmentSubjectIds: student.gradeAdjustmentSubjectIds ?? [],
+          results: (student.results ?? []).map((item) => ({
+            subjectId: item.subject_id,
+            subjectName: item.subjectName,
+            term: item.term,
+            grade: item.grade,
+            gradeMarker: item.grade_marker,
+          })),
+        }, { considerFormativeItineraries: considerItineraries }),
+      }))
+      .sort((a, b) => a.student.name.localeCompare(b.student.name, "pt-BR"));
+    const summary = summarizeFinalCouncil(evaluated.map((item) => item.evaluation), data.council.flow_target_rate ?? null);
+    const finalMetrics = [
+      [String(summary.approved), `Aprovados (${summary.approvedWithAdjustment} aj.)`],
+      [isThirdGrade ? String(summary.inFinalExam) : String(summary.partialProgression), isThirdGrade ? "Na final" : "Prog. Parcial"],
+      [String(summary.totalFailed), "Reprovados"],
+      [summary.flowRate === null ? "-" : `${summary.flowRate.toLocaleString("pt-BR")}%`, "Fluxo escolar"],
+    ];
+    const metricGap = 7;
+    const metricWidth = (contentWidth - metricGap * 3) / 4;
+    const metricTop = doc.y;
+    finalMetrics.forEach(([value, label], index) => {
+      const x = PAGE_MARGIN + index * (metricWidth + metricGap);
+      doc.roundedRect(x, metricTop, metricWidth, 45, 5).fillAndStroke(COLORS.surface, COLORS.border);
+      doc.font("Helvetica-Bold").fontSize(15).fillColor(COLORS.ink).text(value, x + 8, metricTop + 7, { width: metricWidth - 16 });
+      doc.font("Helvetica").fontSize(7.8).fillColor(COLORS.muted).text(label, x + 8, metricTop + 27, { width: metricWidth - 16 });
+    });
+    doc.y = metricTop + 51;
+
+    sectionTitle("Participantes");
+    if (data.participants.length) data.participants.forEach((participant) => participantLine(participant.name, participant.role_or_subject));
+    else doc.font("Helvetica-Oblique").fontSize(9).fillColor(COLORS.muted).text("Nenhum participante registrado.", PAGE_MARGIN, doc.y, { width: contentWidth });
+
+    if (data.class.final_summary?.trim() || data.class.next_year_observations?.trim()) {
+      sectionTitle("Fechamento da turma");
+      if (data.class.final_summary?.trim()) labeledParagraph("Síntese final", data.class.final_summary);
+      if (data.class.next_year_observations?.trim()) labeledParagraph("Observações para o próximo ano", data.class.next_year_observations);
+    }
+
+    const approved = evaluated.filter((item) => item.evaluation.status === "approved");
+    sectionTitle(`Aprovados (${approved.length})`);
+    if (!approved.length) doc.font("Helvetica-Oblique").fontSize(9).fillColor(COLORS.muted).text("Nenhum estudante aprovado.");
+    else approved.forEach(({ student, evaluation }) => {
+      const adj = evaluation.adjustmentSubjects.length
+        ? ` [Ajuste: ${evaluation.adjustmentSubjects.map((s) => shortSubjectName(s.subjectName)).join(", ")}]`
+        : "";
+      bulletLine(`${student.name} (${student.enrollmentNumber})${adj}`);
+    });
+
+    const formatPdfPendingSummary = (evaluation: ReturnType<typeof evaluateFinalStudent>) => {
+      if (evaluation.status === "dropout" || evaluation.status === "failed_attendance") return "";
+      const parts: string[] = [];
+      if (evaluation.finalExamSubjects.length) {
+        parts.push(`Final: ${evaluation.finalExamSubjects.map((s) => `${shortSubjectName(s.subjectName)} (${s.requiredFinalExamGrade !== null ? s.requiredFinalExamGrade.toLocaleString("pt-BR", { minimumFractionDigits: 1 }) : "-"})`).join(", ")}`);
+      }
+      if (evaluation.failedSubjects.length) {
+        parts.push(`Sem final: ${evaluation.failedSubjects.map((s) => shortSubjectName(s.subjectName)).join(", ")}`);
+      }
+      if (evaluation.noResultSubjects.length) {
+        parts.push(`Aguardando 4º bim.: ${evaluation.noResultSubjects.map((s) => shortSubjectName(s.subjectName)).join(", ")}`);
+      }
+      return parts.join(" · ");
+    };
+
+    if (!isThirdGrade) {
+      const partial = evaluated.filter((item) => item.evaluation.status === "partial_progression");
+      sectionTitle(`Progressão Parcial (${partial.length})`);
+      if (!partial.length) doc.font("Helvetica-Oblique").fontSize(9).fillColor(COLORS.muted).text("Nenhum estudante em Progressão Parcial.");
+      else partial.forEach(({ student, evaluation }) => {
+        const list = formatPdfPendingSummary(evaluation);
+        bulletLine(`${student.name}${evaluation.certainty === "undefined" ? " [Indefinido]" : ""}${list ? `: ${list}` : ""}`);
+      });
+    }
+
+    const failed = evaluated
+      .filter((item) => item.evaluation.countsAsFailed)
+      .sort((a, b) => Number(b.evaluation.certainty === "defined") - Number(a.evaluation.certainty === "defined") || a.student.name.localeCompare(b.student.name, "pt-BR"));
+    sectionTitle(`Reprovados e desistentes (${failed.length})`);
+    if (!failed.length) doc.font("Helvetica-Oblique").fontSize(9).fillColor(COLORS.muted).text("Nenhum estudante reprovado ou desistente.");
+    else failed.forEach(({ student, evaluation }) => {
+      const list = formatPdfPendingSummary(evaluation);
+      const attendanceSuffix = evaluation.status === "failed_attendance" && student.attendanceRate !== null
+        ? ` (${student.attendanceRate.toLocaleString("pt-BR")}%)`
+        : "";
+      bulletLine(`${student.name} - ${finalStatusLabel(evaluation.status, gradeLevel)}${attendanceSuffix}${evaluation.certainty === "undefined" ? " [Indefinido]" : ""}${list ? `: ${list}` : ""}`);
+    });
+
+    const adjustments = evaluated.flatMap(({ student, evaluation }) =>
+      evaluation.status === "transferred" || evaluation.status === "dropout"
+        ? []
+        : evaluation.adjustmentSubjects.map((subject) => ({
+            studentName: student.name,
+            subjectName: subject.subjectName,
+            missingPoints: subject.missingPoints,
+            source: subject.adjustmentSource === "itinerary" ? "Itinerário" : "Conselho",
+          })),
+    );
+    if (adjustments.length) {
+      sectionTitle(`Disciplinas marcadas para ajuste de nota (${adjustments.length})`);
+      adjustments.forEach((adj) => {
+        bulletLine(`${shortSubjectName(adj.subjectName)} - ${adj.studentName} (faltam ${adj.missingPoints.toLocaleString("pt-BR", { minimumFractionDigits: 1 })} pts · ${adj.source})`);
+      });
+    }
+
+    const withNextYear = evaluated.filter(({ student }) => Boolean(student.nextYearNotes?.trim()));
+    if (withNextYear.length) {
+      sectionTitle("Observações individuais para o próximo ano");
+      withNextYear.forEach(({ student }) => labeledParagraph(student.name, student.nextYearNotes!));
+    }
+
+    ensureSpace(30);
+    doc.moveDown(0.9);
+    doc.moveTo(PAGE_MARGIN, doc.y).lineTo(PAGE_MARGIN + contentWidth, doc.y).strokeColor(COLORS.border).lineWidth(0.5).stroke();
+    doc.moveDown(0.35);
+    doc.font("Helvetica").fontSize(7.5).fillColor(COLORS.muted)
+      .text("Documento gerado pelo Felix Hub.", PAGE_MARGIN, doc.y, { width: contentWidth });
+
+    const pageRange = doc.bufferedPageRange();
+    for (let pageIndex = pageRange.start; pageIndex < pageRange.start + pageRange.count; pageIndex += 1) {
+      doc.switchToPage(pageIndex);
+      doc.font("Helvetica").fontSize(7).fillColor(COLORS.muted)
+        .text(`Página ${pageIndex + 1} de ${pageRange.count}`, PAGE_MARGIN, doc.page.height - 56, { width: contentWidth, align: "right", lineBreak: false });
+    }
+    doc.end();
+    return completed;
+  }
 
   // Indicadores.
   const discussedStudents = data.students.filter((student) => student.discussed);

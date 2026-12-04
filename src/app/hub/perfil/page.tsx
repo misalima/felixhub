@@ -209,7 +209,7 @@ export default function ProfilePage() {
     <div className="hub-app-background min-h-screen">
       <HubHeader module={{ label: "Meu perfil", href: "/hub/perfil" }} />
 
-      <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8 min-[1800px]:max-w-[1600px] min-[2400px]:max-w-[1800px]">
         <PageHeader
           icon={UserRound}
           eyebrow="Conta"

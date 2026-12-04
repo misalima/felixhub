@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { BEHAVIOR_LABELS } from "@/lib/class-council/constants";
 import { classStatusLabel } from "@/lib/class-council/presentation";
 import { SCHOOL_LOCATION, SCHOOL_NAME } from "@/constants/main/school";
+import { FinalCouncilClassPrintDocument, FinalCouncilGeneralPrintDocument, type FinalCouncilGeneralPrintData } from "@/components/class-council/FinalCouncilPrintDocuments";
 import type { ClassWorkspaceData } from "@/types/class-council";
 
 type PrintClass = {
@@ -25,9 +26,9 @@ type PrintClass = {
   participants: Array<{ name: string; role_or_subject: string | null }>;
 };
 
-export type CouncilPrintOverviewData = {
-  council: { id: string; school_year: number; term: number; meeting_date: string; status: string; current_import_id: string | null };
-  classes: PrintClass[];
+export type CouncilPrintOverviewData = Omit<FinalCouncilGeneralPrintData, "council" | "classes"> & {
+  council: FinalCouncilGeneralPrintData["council"] & { current_import_id: string | null };
+  classes: Array<PrintClass & FinalCouncilGeneralPrintData["classes"][number]>;
   metrics: { students: number; monitoring: number; atRisk: number; retentionRisk: number; completionRisk: number; lowAttendance: number; infrequent: number; dropout: number; worsened: number; pendingInterventions: number };
   interventionDetails: Array<{ id: string; description: string; responsible_name: string | null; due_date: string | null; className: string; studentName: string | null; studentProblems: string[] }>;
 };
@@ -119,6 +120,9 @@ function CollectiveSummary({ item }: { item: PrintClass }) {
 }
 
 export function CouncilGeneralPrintDocument({ data, compact = false }: { data: CouncilPrintOverviewData; compact?: boolean }) {
+  if (data.council.term === 4) {
+    return <FinalCouncilGeneralPrintDocument data={data} />;
+  }
   const completed = data.classes.filter((item) => item.status === "completed").length;
   const classOrder = new Map(data.classes.map((item, index) => [item.display_name, index]));
   const interventionGroups = [...data.interventionDetails.reduce((groups, intervention) => {
@@ -165,6 +169,9 @@ export function CouncilGeneralPrintDocument({ data, compact = false }: { data: C
 }
 
 export function CouncilClassPrintDocument({ data }: { data: ClassWorkspaceData }) {
+  if (data.council.term === 4) {
+    return <FinalCouncilClassPrintDocument data={data} />;
+  }
   const discussed = data.students.filter((student) => student.discussed);
   const atRisk = data.students.filter((student) => student.alerts.atRisk).length;
   const individualInterventions = data.students.flatMap((student) => student.interventions.map((intervention) => ({ ...intervention, studentName: student.name })));
