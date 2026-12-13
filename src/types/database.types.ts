@@ -841,6 +841,7 @@ export type Database = {
       }
       class_council_grade_adjustments: {
         Row: {
+          adjustment_type: string
           created_at: string
           created_by: string
           enrollment_id: string
@@ -850,6 +851,7 @@ export type Database = {
           updated_by: string | null
         }
         Insert: {
+          adjustment_type?: string
           created_at?: string
           created_by: string
           enrollment_id: string
@@ -859,6 +861,7 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          adjustment_type?: string
           created_at?: string
           created_by?: string
           enrollment_id?: string

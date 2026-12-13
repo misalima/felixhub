@@ -6,6 +6,7 @@ export type InterventionStatus = "pending" | "in_progress" | "completed" | "canc
 export type FinalResultOverride = "approved" | "partial_progression" | "failed_grade" | "failed_attendance";
 export type FinalStudentStatus = FinalResultOverride | "no_result" | "dropout" | "transferred";
 export type FinalSubjectStatus = "approved" | "final_exam" | "failed" | "no_result" | "not_assessed";
+export type FinalAdjustmentType = "approve" | "allow_final_exam";
 export type FinalAdjustmentSource = "manual" | "itinerary" | null;
 export type FinalCertainty = "defined" | "undefined";
 export type BehaviorCategory =
@@ -206,6 +207,9 @@ export type FinalSubjectEvaluation = {
   rawStatus: FinalSubjectStatus;
   adjustmentSource: FinalAdjustmentSource;
   needsAdjustment: boolean;
+  allowedFinalExam: boolean;
+  optimisticApproval: boolean;
+  missingPointsForFinal: number;
   countsAsPending: boolean;
 };
 export type FinalStudentEvaluation = {
@@ -227,7 +231,9 @@ export type FinalStudentEvaluation = {
   failedSubjects: FinalSubjectEvaluation[];
   noResultSubjects: FinalSubjectEvaluation[];
   adjustmentSubjects: FinalSubjectEvaluation[];
+  allowedFinalExamSubjects: FinalSubjectEvaluation[];
   manualAdjustmentSubjectIds: string[];
+  manualAllowFinalExamSubjectIds: string[];
 };
 export type FinalCouncilSummary = {
   total: number;
@@ -274,6 +280,7 @@ export type Student = {
   finalResultOverride?: FinalResultOverride | null;
   nextYearNotes?: string | null;
   gradeAdjustmentSubjectIds?: string[];
+  allowFinalExamSubjectIds?: string[];
   alerts: StudentAlerts;
   results: Result[];
   behaviors: Behavior[];

@@ -39,6 +39,7 @@ export type ClassCouncilPdfData = {
     finalResultOverride?: FinalResultOverride | null;
     nextYearNotes?: string | null;
     gradeAdjustmentSubjectIds?: string[];
+    allowFinalExamSubjectIds?: string[];
     results?: Array<{ subject_id: string; subjectName: string; term: number; grade: number | null; grade_marker: string | null }>;
     alerts: { atRisk: boolean; reasons: string[] };
     behaviors: Array<{ category: string; description: string | null }>;
@@ -207,6 +208,7 @@ export async function generateClassCouncilPdf(data: ClassCouncilPdfData): Promis
           attendanceSituation: student.attendanceSituation ?? "regular",
           finalResultOverride: student.finalResultOverride ?? null,
           manualAdjustmentSubjectIds: student.gradeAdjustmentSubjectIds ?? [],
+          manualAllowFinalExamSubjectIds: student.allowFinalExamSubjectIds ?? [],
           results: (student.results ?? []).map((item) => ({
             subjectId: item.subject_id,
             subjectName: item.subjectName,

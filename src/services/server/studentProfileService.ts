@@ -96,14 +96,16 @@ export async function getStudentProfiles(studentIds: string[]): Promise<StudentP
     activeClassIds.length ? supabaseAdmin.from("class_council_subjects").select("id, council_class_id, display_name, teacher_name").in("council_class_id", activeClassIds) : Promise.resolve({ data: [], error: null }),
     activeEnrollmentIds.length && activeImportIds.length ? supabaseAdmin.from("class_council_results").select("enrollment_id, import_id, subject_id, term, grade, grade_marker, absences").in("enrollment_id", activeEnrollmentIds).in("import_id", activeImportIds) : Promise.resolve({ data: [], error: null }),
     activeEnrollmentIds.length ? supabaseAdmin.from("class_council_behaviors").select("id, enrollment_id, category, description").in("enrollment_id", activeEnrollmentIds).order("created_at") : Promise.resolve({ data: [], error: null }),
-    activeEnrollmentIds.length ? supabaseAdmin.from("class_council_grade_adjustments").select("enrollment_id, subject_id").in("enrollment_id", activeEnrollmentIds) : Promise.resolve({ data: [], error: null }),
+    activeEnrollmentIds.length ? supabaseAdmin.from("class_council_grade_adjustments").select("enrollment_id, subject_id, adjustment_type").in("enrollment_id", activeEnrollmentIds) : Promise.resolve({ data: [], error: null }),
   ]);
   for (const response of [subjectResponse, resultResponse, behaviorResponse, adjustmentResponse]) assertNoError(response.error);
   const adjustmentsByEnrollment = new Map<string, string[]>();
+  const allowFinalByEnrollment = new Map<string, string[]>();
   for (const item of adjustmentResponse.data ?? []) {
-    const current = adjustmentsByEnrollment.get(item.enrollment_id) ?? [];
+    const target = item.adjustment_type === "allow_final_exam" ? allowFinalByEnrollment : adjustmentsByEnrollment;
+    const current = target.get(item.enrollment_id) ?? [];
     current.push(item.subject_id);
-    adjustmentsByEnrollment.set(item.enrollment_id, current);
+    target.set(item.enrollment_id, current);
   }
 
   const subjectMap = new Map((subjectResponse.data ?? []).map((item) => [item.id, item]));
@@ -145,6 +147,7 @@ export async function getStudentProfiles(studentIds: string[]): Promise<StudentP
             attendanceSituation: enrollment.attendance_situation as AttendanceSituation,
             finalResultOverride: enrollment.final_result_override as FinalResultOverride | null,
             manualAdjustmentSubjectIds: adjustmentsByEnrollment.get(enrollment.id) ?? [],
+            manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
             results: results.map((item) => ({ term: item.term, grade: item.grade, gradeMarker: item.gradeMarker, subjectId: item.subjectId, subjectName: item.subjectName })),
           }, {
             considerFormativeItineraries: council.consider_formative_itineraries,

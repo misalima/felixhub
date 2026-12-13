@@ -68,6 +68,7 @@ function StudentPrintPage({ data, student, pageNumber, pageCount }: { data: Clas
         attendanceSituation: student.attendanceSituation,
         finalResultOverride: student.finalResultOverride ?? null,
         manualAdjustmentSubjectIds: student.gradeAdjustmentSubjectIds ?? [],
+        manualAllowFinalExamSubjectIds: student.allowFinalExamSubjectIds ?? [],
         results: student.results.map((item) => ({
           subjectId: item.subject_id,
           subjectName: item.subjectName,

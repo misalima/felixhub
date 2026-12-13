@@ -10,6 +10,7 @@ export type StudentRecordContent = {
   finalResultOverride?: FinalResultOverride | null;
   nextYearNotes?: string | null;
   gradeAdjustmentSubjectIds?: readonly string[];
+  allowFinalExamSubjectIds?: readonly string[];
 };
 
 export function hasPedagogicalContent(content: StudentRecordContent): boolean {
@@ -21,7 +22,8 @@ export function hasPedagogicalContent(content: StudentRecordContent): boolean {
     || content.behaviors?.length
     || content.finalResultOverride
     || content.nextYearNotes?.trim()
-    || content.gradeAdjustmentSubjectIds?.length,
+    || content.gradeAdjustmentSubjectIds?.length
+    || content.allowFinalExamSubjectIds?.length,
   );
 }
 

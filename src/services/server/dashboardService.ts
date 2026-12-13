@@ -83,7 +83,7 @@ async function readGradeAdjustments(enrollmentIds: string[]) {
   const responses = await Promise.all(batches.map(async (batch) => {
     const { data, error } = await supabaseAdmin
       .from("class_council_grade_adjustments")
-      .select("enrollment_id, subject_id")
+      .select("enrollment_id, subject_id, adjustment_type")
       .in("enrollment_id", batch);
     assertNoError(error);
     return data ?? [];
@@ -208,10 +208,12 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
     council.term === 4 ? readGradeAdjustments(activeEnrollmentIds) : Promise.resolve([]),
   ]);
   const adjustmentsByEnrollment = new Map<string, string[]>();
+  const allowFinalByEnrollment = new Map<string, string[]>();
   for (const row of gradeAdjustmentRows) {
-    const list = adjustmentsByEnrollment.get(row.enrollment_id) ?? [];
+    const target = row.adjustment_type === "allow_final_exam" ? allowFinalByEnrollment : adjustmentsByEnrollment;
+    const list = target.get(row.enrollment_id) ?? [];
     list.push(row.subject_id);
-    adjustmentsByEnrollment.set(row.enrollment_id, list);
+    target.set(row.enrollment_id, list);
   }
 
   const criteria = resolveCouncilCriteria(council.criteria);
@@ -300,6 +302,7 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
           attendanceSituation: enrollment.students.current_situation as DashboardStudent["attendanceSituation"],
           finalResultOverride: enrollment.final_result_override as FinalResultOverride | null,
           manualAdjustmentSubjectIds: adjustmentsByEnrollment.get(enrollment.id) ?? [],
+          manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
           results: alertResults,
         }, {
           considerFormativeItineraries: council.consider_formative_itineraries,
