@@ -31,6 +31,7 @@ export type FinalStudentDraft = {
   finalResultOverride: FinalResultOverride | null;
   nextYearNotes: string;
   gradeAdjustmentSubjectIds: string[];
+  allowFinalExamSubjectIds: string[];
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -56,6 +57,12 @@ function SaveIndicator({ state, retry }: { state: SaveState; retry: () => void }
 function interactiveSubjectStatusLabel(subject: FinalSubjectEvaluation): string {
   if (subject.needsAdjustment) {
     return subject.adjustmentSource === "itinerary" ? "Aprovado (Itinerário)" : "Aprovado (Conselho)";
+  }
+  if (subject.allowedFinalExam) {
+    return "Final liberada";
+  }
+  if (subject.optimisticApproval) {
+    return "Aprovado (proj.)";
   }
   return finalSubjectStatusLabel(subject);
 }
@@ -89,6 +96,12 @@ function subjectBadgeClass(subject: FinalSubjectEvaluation): string {
     return subject.adjustmentSource === "itinerary"
       ? "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
       : "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200";
+  }
+  if (subject.allowedFinalExam) {
+    return "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200";
+  }
+  if (subject.optimisticApproval) {
+    return "border-dashed border-emerald-300 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300";
   }
   if (subject.rawStatus === "approved") {
     return "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300";
@@ -147,30 +160,53 @@ export function FinalStudentPanel({
   const isThirdGrade = evaluation.gradeLevel === 3;
   const printBlocked = state === "saving" || state === "error";
   const adjustablePendingIds = [...evaluation.finalExamSubjects, ...evaluation.failedSubjects].map((item) => item.subjectId);
-  const hasManualAdjustments = draft.gradeAdjustmentSubjectIds.length > 0;
+  const hasManualAdjustments = draft.gradeAdjustmentSubjectIds.length > 0 || draft.allowFinalExamSubjectIds.length > 0;
   const isInactiveLink = evaluation.status === "dropout" || evaluation.status === "transferred";
 
   function toggleSubjectAdjustment(subjectId: string) {
     if (readOnly) return;
     const exists = draft.gradeAdjustmentSubjectIds.includes(subjectId);
-    const nextIds = exists
+    const nextApproveIds = exists
       ? draft.gradeAdjustmentSubjectIds.filter((id) => id !== subjectId)
       : [...draft.gradeAdjustmentSubjectIds, subjectId];
-    updateDraft({ gradeAdjustmentSubjectIds: nextIds });
+    const nextAllowFinalIds = exists
+      ? draft.allowFinalExamSubjectIds
+      : draft.allowFinalExamSubjectIds.filter((id) => id !== subjectId);
+    updateDraft({
+      gradeAdjustmentSubjectIds: nextApproveIds,
+      allowFinalExamSubjectIds: nextAllowFinalIds,
+    });
+  }
+
+  function toggleAllowFinalExam(subjectId: string) {
+    if (readOnly) return;
+    const exists = draft.allowFinalExamSubjectIds.includes(subjectId);
+    const nextAllowFinalIds = exists
+      ? draft.allowFinalExamSubjectIds.filter((id) => id !== subjectId)
+      : [...draft.allowFinalExamSubjectIds, subjectId];
+    const nextApproveIds = exists
+      ? draft.gradeAdjustmentSubjectIds
+      : draft.gradeAdjustmentSubjectIds.filter((id) => id !== subjectId);
+    updateDraft({
+      gradeAdjustmentSubjectIds: nextApproveIds,
+      allowFinalExamSubjectIds: nextAllowFinalIds,
+    });
   }
 
   function approveWithAdjustments() {
     if (readOnly) return;
     const merged = [...new Set([...draft.gradeAdjustmentSubjectIds, ...adjustablePendingIds])];
+    const mergedSet = new Set(merged);
     updateDraft({
       gradeAdjustmentSubjectIds: merged,
+      allowFinalExamSubjectIds: draft.allowFinalExamSubjectIds.filter((id) => !mergedSet.has(id)),
       finalResultOverride: evaluation.automaticStatus === "failed_attendance" ? "approved" : null,
     });
   }
 
   function clearManualAdjustments() {
     if (readOnly) return;
-    updateDraft({ gradeAdjustmentSubjectIds: [] });
+    updateDraft({ gradeAdjustmentSubjectIds: [], allowFinalExamSubjectIds: [] });
   }
 
   function handleOverrideChange(value: string) {
@@ -182,8 +218,10 @@ export function FinalStudentPanel({
     const nextOverride = value as FinalResultOverride;
     if (nextOverride === "approved" && adjustablePendingIds.length > 0) {
       const merged = [...new Set([...draft.gradeAdjustmentSubjectIds, ...adjustablePendingIds])];
+      const mergedSet = new Set(merged);
       updateDraft({
         gradeAdjustmentSubjectIds: merged,
+        allowFinalExamSubjectIds: draft.allowFinalExamSubjectIds.filter((id) => !mergedSet.has(id)),
         finalResultOverride: evaluation.automaticStatus === "failed_attendance" ? "approved" : null,
       });
       return;
@@ -384,31 +422,31 @@ export function FinalStudentPanel({
       {/* Tabela Anual Completa */}
       <TooltipProvider delayDuration={450}>
         <div className="mb-2 overflow-x-auto rounded-xl border">
-          <table className="w-full min-w-[780px] table-fixed text-sm">
+          <table className="w-full min-w-[730px] table-fixed text-sm">
             <colgroup>
               <col />
-              <col className="w-[42px]" />
-              <col className="w-[42px]" />
-              <col className="w-[42px]" />
-              <col className="w-[42px]" />
-              <col className="w-[56px]" />
-              <col className="w-[58px]" />
-              <col className="w-[88px]" />
-              <col className="w-[154px]" />
-              <col className="w-[112px]" />
+              <col className="w-[36px]" />
+              <col className="w-[36px]" />
+              <col className="w-[36px]" />
+              <col className="w-[36px]" />
+              <col className="w-[46px]" />
+              <col className="w-[48px]" />
+              <col className="w-[68px]" />
+              <col className="w-[140px]" />
+              <col className="w-[158px]" />
             </colgroup>
             <thead className="bg-muted/60 text-xs">
               <tr>
-                <th className="py-2 pl-3 pr-2 text-left">Disciplina</th>
-                <th className="p-2 text-center">1º</th>
-                <th className="p-2 text-center">2º</th>
-                <th className="p-2 text-center">3º</th>
-                <th className="bg-primary/10 p-2 text-center">4º</th>
-                <th className="p-2 text-center">Média</th>
-                <th className="p-2 text-center">Faltam</th>
-                <th className="p-2 text-center" title="Nota mínima necessária na recuperação final">Nota p/ final</th>
-                <th className="p-2 text-center">Situação</th>
-                <th className="py-2 pl-2 pr-3 text-right">Deliberação</th>
+                <th className="py-2 pl-3 pr-1.5 text-left">Disciplina</th>
+                <th className="px-1 py-2 text-center">1º</th>
+                <th className="px-1 py-2 text-center">2º</th>
+                <th className="px-1 py-2 text-center">3º</th>
+                <th className="bg-primary/10 px-1 py-2 text-center">4º</th>
+                <th className="px-1 py-2 text-center">Média</th>
+                <th className="px-1 py-2 text-center">Faltam</th>
+                <th className="px-1 py-2 text-center leading-tight" title="Nota mínima necessária na recuperação final">Nota p/ final</th>
+                <th className="px-1 py-2 text-center">Situação</th>
+                <th className="py-2 pl-1 pr-2.5 text-right">Deliberação</th>
               </tr>
             </thead>
             <tbody>
@@ -417,12 +455,13 @@ export function FinalStudentPanel({
                 const canToggleManual = !readOnly
                   && subject.rawStatus !== "approved"
                   && subject.rawStatus !== "not_assessed"
+                  && !subject.optimisticApproval
                   && (considerItineraries || !subject.isItinerary);
                 const isAutoItinerary = !considerItineraries && subject.isItinerary && subject.needsAdjustment;
 
                 return (
                   <tr key={subject.subjectId} className="group border-t transition-colors odd:bg-background even:bg-muted/20 hover:bg-primary/5">
-                    <td className="py-2 pl-3 pr-2">
+                    <td className="py-2 pl-3 pr-1.5">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate font-medium leading-tight" title={subject.subjectName}>{shortSubjectName(subject.subjectName)}</span>
                         {subject.isItinerary && (
@@ -438,13 +477,13 @@ export function FinalStudentPanel({
                       return (
                         <td
                           key={termNum}
-                          className={`p-2 text-center tabular-nums ${termNum === 4 ? "bg-primary/5 font-semibold" : ""} ${low ? "text-destructive" : ""}`}
+                          className={`px-1 py-2 text-center tabular-nums ${termNum === 4 ? "bg-primary/5 font-semibold" : ""} ${low ? "text-destructive" : ""}`}
                         >
                           {formatGradeCell(res)}
                         </td>
                       );
                     })}
-                    <td className="p-2 text-center tabular-nums font-medium">
+                    <td className="px-1 py-2 text-center tabular-nums font-medium">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className="cursor-help underline decoration-dotted underline-offset-2">
@@ -456,12 +495,12 @@ export function FinalStudentPanel({
                         </TooltipContent>
                       </Tooltip>
                     </td>
-                    <td className="p-2 text-center tabular-nums text-muted-foreground">
+                    <td className="px-1 py-2 text-center tabular-nums text-muted-foreground">
                       {subject.rawStatus === "not_assessed" || subject.missingPoints === 0
                         ? "—"
                         : formatNum(subject.missingPoints, 1)}
                     </td>
-                    <td className="p-2 text-center tabular-nums">
+                    <td className="px-1 py-2 text-center tabular-nums">
                       {subject.rawStatus === "final_exam" && subject.requiredFinalExamGrade !== null ? (
                         <span
                           title={`Precisa tirar pelo menos ${formatNum(subject.requiredFinalExamGrade, 1)} na recuperação final`}
@@ -470,29 +509,86 @@ export function FinalStudentPanel({
                           {formatNum(subject.requiredFinalExamGrade, 1)}
                         </span>
                       ) : subject.rawStatus === "failed" ? (
-                        <span
-                          title="Não atingiu o mínimo de 12,0 pontos acumulados para ir à recuperação final"
-                          className="cursor-help text-xs font-medium text-rose-700 dark:text-rose-400"
-                        >
-                          Sem final
-                        </span>
+                        subject.allowedFinalExam ? (
+                          <span
+                            title="Recuperação final liberada pelo conselho mesmo com soma abaixo de 12,0 pontos"
+                            className="cursor-help text-xs font-semibold text-amber-800 dark:text-amber-300"
+                          >
+                            Liberada
+                          </span>
+                        ) : (
+                          <span
+                            title="Não atingiu o mínimo de 12,0 pontos acumulados para ir à recuperação final"
+                            className="cursor-help text-xs font-medium text-rose-700 dark:text-rose-400"
+                          >
+                            Sem final
+                          </span>
+                        )
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="p-2 text-center">
-                      <Badge variant="outline" className={`whitespace-nowrap text-[11px] font-medium ${subjectBadgeClass(subject)}`}>
+                    <td className="px-1 py-2 text-center">
+                      <Badge variant="outline" className={`whitespace-nowrap px-1.5 text-[11px] font-medium ${subjectBadgeClass(subject)}`}>
                         {interactiveSubjectStatusLabel(subject)}
                       </Badge>
                     </td>
-                    <td className="py-2 pl-2 pr-3 text-right">
-                      {subject.rawStatus === "approved" || subject.rawStatus === "not_assessed" || isIgnoredItineraryNoResult ? (
-                        <span className="inline-block w-[96px] text-center text-xs text-muted-foreground">—</span>
+                    <td className="py-2 pl-1 pr-2.5 text-right">
+                      {subject.rawStatus === "approved" || subject.rawStatus === "not_assessed" || subject.optimisticApproval || isIgnoredItineraryNoResult ? (
+                        <span className="inline-block w-[88px] text-center text-xs text-muted-foreground">—</span>
                       ) : isAutoItinerary ? (
-                        <span className="inline-flex h-7 w-[96px] items-center justify-center gap-1 rounded-md bg-violet-100 px-2 text-xs font-medium text-violet-800 dark:bg-violet-950/60 dark:text-violet-200">
+                        <span className="inline-flex h-7 w-[88px] items-center justify-center gap-1 rounded-md bg-violet-100 px-2 text-xs font-medium text-violet-800 dark:bg-violet-950/60 dark:text-violet-200">
                           <Wand2 className="h-3 w-3" />
                           Auto
                         </span>
+                      ) : subject.rawStatus === "failed" ? (
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={subject.allowedFinalExam ? "default" : "outline"}
+                            disabled={!canToggleManual}
+                            onClick={() => toggleAllowFinalExam(subject.subjectId)}
+                            title="Permitir que o estudante faça a recuperação final nesta disciplina mesmo com menos de 12 pontos"
+                            className={`h-7 whitespace-nowrap px-1.5 text-[11px] ${
+                              subject.allowedFinalExam
+                                ? "bg-amber-500 text-white hover:bg-amber-600"
+                                : "border-amber-300 text-amber-900 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 dark:hover:bg-amber-950/50"
+                            }`}
+                          >
+                            {subject.allowedFinalExam ? (
+                              <>
+                                <Check className="h-3 w-3 shrink-0" />
+                                Final
+                              </>
+                            ) : subject.adjustmentSource === "manual" ? (
+                              "Final"
+                            ) : (
+                              "Liberar final"
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={subject.adjustmentSource === "manual" ? "default" : "outline"}
+                            disabled={!canToggleManual}
+                            onClick={() => toggleSubjectAdjustment(subject.subjectId)}
+                            className={`h-7 whitespace-nowrap px-1.5 text-[11px] ${
+                              subject.adjustmentSource === "manual"
+                                ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                                : ""
+                            }`}
+                          >
+                            {subject.adjustmentSource === "manual" ? (
+                              <>
+                                <Check className="h-3 w-3 shrink-0" />
+                                Aprovar
+                              </>
+                            ) : (
+                              "Aprovar"
+                            )}
+                          </Button>
+                        </div>
                       ) : (
                         <Button
                           type="button"
@@ -500,7 +596,7 @@ export function FinalStudentPanel({
                           variant={subject.adjustmentSource === "manual" ? "default" : "outline"}
                           disabled={!canToggleManual}
                           onClick={() => toggleSubjectAdjustment(subject.subjectId)}
-                          className={`h-7 w-[96px] justify-center px-2 text-xs ${
+                          className={`h-7 w-[88px] justify-center px-2 text-xs ${
                             subject.adjustmentSource === "manual"
                               ? "bg-emerald-600 text-white hover:bg-emerald-700"
                               : ""
@@ -509,7 +605,7 @@ export function FinalStudentPanel({
                           {subject.adjustmentSource === "manual" ? (
                             <>
                               <Check className="h-3.5 w-3.5 shrink-0" />
-                              Aprovado
+                              Aprovar
                             </>
                           ) : (
                             "Aprovar"

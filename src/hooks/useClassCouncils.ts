@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { councilFetch } from "@/lib/class-council/client";
+import { CouncilFetchError, councilFetch } from "@/lib/class-council/client";
 
 const COUNCIL_CACHE_TIME = 30 * 60 * 1000;
+
+function shouldRetryCouncilQuery(failureCount: number, error: Error) {
+  if (error instanceof CouncilFetchError && error.status && error.status >= 400 && error.status < 500 && error.status !== 408) {
+    return false;
+  }
+  return failureCount < 1;
+}
 
 export const classCouncilQueryKeys = {
   all: ["class-councils"] as const,
@@ -14,25 +21,28 @@ export const classCouncilQueryKeys = {
 export function useClassCouncils<T>() {
   return useQuery({
     queryKey: classCouncilQueryKeys.list(),
-    queryFn: () => councilFetch<T>("/api/class-councils"),
+    queryFn: ({ signal }) => councilFetch<T>("/api/class-councils", { signal }),
     gcTime: COUNCIL_CACHE_TIME,
+    retry: shouldRetryCouncilQuery,
   });
 }
 
 export function useClassCouncil<T>(councilId: string) {
   return useQuery({
     queryKey: classCouncilQueryKeys.overview(councilId),
-    queryFn: () => councilFetch<T>(`/api/class-councils/${councilId}`),
+    queryFn: ({ signal }) => councilFetch<T>(`/api/class-councils/${councilId}`, { signal }),
     enabled: Boolean(councilId),
     gcTime: COUNCIL_CACHE_TIME,
+    retry: shouldRetryCouncilQuery,
   });
 }
 
 export function useClassCouncilWorkspace<T>(councilId: string, classId: string) {
   return useQuery({
     queryKey: classCouncilQueryKeys.workspace(councilId, classId),
-    queryFn: () => councilFetch<T>(`/api/class-councils/${councilId}/classes/${classId}`),
+    queryFn: ({ signal }) => councilFetch<T>(`/api/class-councils/${councilId}/classes/${classId}`, { signal }),
     enabled: Boolean(councilId && classId),
     gcTime: COUNCIL_CACHE_TIME,
+    retry: shouldRetryCouncilQuery,
   });
 }

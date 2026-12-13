@@ -4,13 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertCircle, AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BarChart3, BookOpen, BookOpenCheck, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ClipboardList, HelpCircle, Info, Loader2, Pencil, Plus, Printer, RotateCcw, Save, SlidersHorizontal, Trash2, TrendingDown, UserRound, Users, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BarChart3, BookOpen, BookOpenCheck, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ClipboardList, GraduationCap, HelpCircle, Info, Loader2, Megaphone, Pencil, Plus, Printer, RotateCcw, Save, SlidersHorizontal, Trash2, TrendingDown, UserRound, Users, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -23,7 +24,14 @@ import { FinalSummaryStrip } from "@/components/class-council/FinalCouncilWidget
 import { FinalClassAnalysisEditor, FinalClassVisualizations, FinalStudentPanel } from "@/components/class-council/FinalStudentPanel";
 import { compareStudentPriority, compareStudentReportOrder } from "@/lib/class-council/calculateAlerts";
 import { BEHAVIOR_LABELS } from "@/lib/class-council/constants";
-import { compareFinalStudentPriority, evaluateFinalStudent, finalStatusLabel, summarizeFinalCouncil } from "@/lib/class-council/finalCouncil";
+import {
+  compareFinalStudentPriority,
+  DEFAULT_AUTO_APPROVE_MAX_MISSING_POINTS,
+  evaluateFinalStudent,
+  finalStatusLabel,
+  findAutoApproveCloseGradeCandidates,
+  summarizeFinalCouncil,
+} from "@/lib/class-council/finalCouncil";
 import { classStatusBadgeClass, classStatusLabel, shortSubjectName } from "@/lib/class-council/presentation";
 import { hasStudentCouncilRecord, shouldAutoMarkAsDiscussed } from "@/lib/class-council/studentRecord";
 import { STUDENT_SITUATION_LABELS } from "@/lib/students/situations";
@@ -40,6 +48,7 @@ type StudentDraft = {
   finalResultOverride: FinalResultOverride | null;
   nextYearNotes: string;
   gradeAdjustmentSubjectIds: string[];
+  allowFinalExamSubjectIds: string[];
 };
 type SaveState = "idle" | "saving" | "saved" | "error";
 type WorkspaceTab = "students" | "class" | "occurrences" | "participants" | "views";
@@ -114,6 +123,7 @@ function initialDrafts(students: Student[]) {
     finalResultOverride: student.finalResultOverride ?? null,
     nextYearNotes: student.nextYearNotes ?? "",
     gradeAdjustmentSubjectIds: [...(student.gradeAdjustmentSubjectIds ?? [])],
+    allowFinalExamSubjectIds: [...(student.allowFinalExamSubjectIds ?? [])],
   } satisfies StudentDraft]));
 }
 
@@ -132,7 +142,7 @@ function applyInterventionPatch(intervention: Intervention, patch: InterventionP
   };
 }
 
-export function ClassWorkspace({ initialData, councilId, classId, reload }: { initialData: ClassWorkspaceData; councilId: string; classId: string; reload: () => Promise<void> }) {
+export function ClassWorkspace({ initialData, councilId, classId, reload, patchWorkspace }: { initialData: ClassWorkspaceData; councilId: string; classId: string; reload: () => Promise<void>; patchWorkspace?: (updater: (current: ClassWorkspaceData) => ClassWorkspaceData) => void }) {
   const router = useRouter();
   const isFinalTerm = initialData.council.term === 4;
   const isThirdGrade = initialData.class.grade_level === 3;
@@ -160,6 +170,8 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
   const [actionError, setActionError] = useState("");
   const [completing, setCompleting] = useState(false);
   const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
+  const [autoApproveDialogOpen, setAutoApproveDialogOpen] = useState(false);
+  const [autoApproving, setAutoApproving] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [classInterventionCount, setClassInterventionCount] = useState(initialData.classInterventions.length);
   const [startDialogOpen, setStartDialogOpen] = useState(initialData.class.status === "not_started");
@@ -211,6 +223,7 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
           attendanceSituation: draft?.attendanceSituation ?? student.attendanceSituation,
           finalResultOverride: draft?.finalResultOverride ?? student.finalResultOverride ?? null,
           manualAdjustmentSubjectIds: draft?.gradeAdjustmentSubjectIds ?? student.gradeAdjustmentSubjectIds ?? [],
+          manualAllowFinalExamSubjectIds: draft?.allowFinalExamSubjectIds ?? student.allowFinalExamSubjectIds ?? [],
           results: student.results.map((item) => ({
             subjectId: item.subject_id,
             subjectName: item.subjectName,
@@ -228,6 +241,22 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
     if (!isFinalTerm) return null;
     return summarizeFinalCouncil([...finalEvaluationsByEnrollment.values()], flowTargetRate);
   }, [finalEvaluationsByEnrollment, flowTargetRate, isFinalTerm]);
+
+  const autoApproveCandidates = useMemo(() => {
+    if (!isFinalTerm) return [];
+    const evaluated = initialData.students
+      .map((student) => {
+        const evaluation = finalEvaluationsByEnrollment.get(student.enrollmentId);
+        return evaluation ? { enrollmentId: student.enrollmentId, name: student.name, evaluation } : null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    return findAutoApproveCloseGradeCandidates(evaluated, DEFAULT_AUTO_APPROVE_MAX_MISSING_POINTS);
+  }, [finalEvaluationsByEnrollment, initialData.students, isFinalTerm]);
+
+  const autoApproveSubjectCount = useMemo(
+    () => autoApproveCandidates.reduce((total, item) => total + item.subjects.length, 0),
+    [autoApproveCandidates],
+  );
 
   const schoolFlowSummary = useMemo(() => {
     if (!finalSummary) return null;
@@ -314,8 +343,8 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
             if (!matchesStatus) return false;
           }
           if (finalCertaintyFilter !== "all" && evalItem.certainty !== finalCertaintyFilter) return false;
-          if (finalAdjustmentOnly && evalItem.adjustmentSubjects.length === 0) return false;
-          if (finalMissingGradeOnly && evalItem.noResultSubjects.length === 0) return false;
+          if (finalAdjustmentOnly && evalItem.adjustmentSubjects.length === 0 && evalItem.allowedFinalExamSubjects.length === 0) return false;
+          if (finalMissingGradeOnly && !evalItem.subjects.some((item) => item.rawStatus === "no_result" && (considerItineraries || !item.isItinerary))) return false;
           if (finalDiscussedOnly && !drafts[student.enrollmentId]?.discussed) return false;
           return true;
         })
@@ -341,6 +370,7 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
       return true;
     }).sort(studentOrder === "report" ? compareStudentReportOrder : compareStudentPriority);
   }, [
+    considerItineraries,
     drafts,
     filter,
     finalAdjustmentOnly,
@@ -389,6 +419,7 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
             finalResultOverride: draft.finalResultOverride,
             nextYearNotes: draft.nextYearNotes,
             gradeAdjustmentSubjectIds: draft.gradeAdjustmentSubjectIds,
+            allowFinalExamSubjectIds: draft.allowFinalExamSubjectIds,
           }
         : {
             discussed: draft.discussed,
@@ -440,8 +471,86 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
     }));
   }
   async function chooseStudent(id: string) { if (selectedId) await saveStudent(selectedId); setSelectedId(id); }
-  async function completeClass() { setCompleting(true); setActionError(""); try { const saveResults = await Promise.all(Object.keys(draftsRef.current).map(saveStudent)); if (saveResults.some((saved) => !saved)) throw new Error("Não foi possível salvar todas as alterações. Revise os estudantes com erro e tente concluir novamente."); await councilFetch(`/api/class-councils/${councilId}/classes/${classId}/complete`, { method: "POST", body: "{}" }); setCompletionDialogOpen(false); await reload(); toast.success("Turma concluída com sucesso."); if (!initialData.nextClass) toast.info("Todas as turmas foram concluídas. Já é possível concluir este Conselho de Classe."); router.refresh(); } catch (err) { setActionError(err instanceof Error ? err.message : "Falha ao concluir."); } finally { setCompleting(false); } }
-  async function reopenClass() { setReopening(true); setActionError(""); try { await councilFetch(`/api/class-councils/${councilId}/classes/${classId}/reopen`, { method: "POST", body: "{}" }); await reload(); router.refresh(); toast.success("Turma reaberta para edição."); } catch (err) { setActionError(err instanceof Error ? err.message : "Falha ao reabrir a turma."); } finally { setReopening(false); } }
+  async function completeClass() {
+    if (completing) return;
+    setCompleting(true);
+    setActionError("");
+    try {
+      const saveResults = await Promise.all(Object.keys(draftsRef.current).map(saveStudent));
+      if (saveResults.some((saved) => !saved)) throw new Error("Não foi possível salvar todas as alterações. Revise os estudantes com erro e tente concluir novamente.");
+      await councilFetch(`/api/class-councils/${councilId}/classes/${classId}/complete`, { method: "POST", body: "{}" });
+      setCompletionDialogOpen(false);
+      if (patchWorkspace) {
+        patchWorkspace((current) => ({
+          ...current,
+          class: { ...current.class, status: "completed" },
+          readOnly: true,
+        }));
+      } else {
+        await reload();
+      }
+      toast.success("Turma concluída com sucesso.");
+      if (!initialData.nextClass) toast.info("Todas as turmas foram concluídas. Já é possível concluir este Conselho de Classe.");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Falha ao concluir.");
+    } finally {
+      setCompleting(false);
+    }
+  }
+  async function applyAutoApproveCloseGrades() {
+    if (initialData.readOnly || autoApproving) return;
+    setAutoApproving(true);
+    setActionError("");
+    try {
+      const saveResults = await Promise.all(Object.keys(draftsRef.current).map(saveStudent));
+      if (saveResults.some((saved) => !saved)) {
+        throw new Error("Não foi possível salvar as alterações pendentes antes de aplicar a aprovação automática.");
+      }
+      const result = await councilFetch<{ studentCount: number; subjectCount: number; maxMissingPoints: number }>(
+        `/api/class-councils/${councilId}/classes/${classId}/auto-approve`,
+        {
+          method: "POST",
+          body: JSON.stringify({ maxMissingPoints: DEFAULT_AUTO_APPROVE_MAX_MISSING_POINTS }),
+        },
+      );
+      setAutoApproveDialogOpen(false);
+      await reload();
+      router.refresh();
+      if (result.subjectCount > 0) {
+        toast.success(
+          `${result.subjectCount} ${result.subjectCount === 1 ? "disciplina marcada" : "disciplinas marcadas"} como aprovada (${result.studentCount} ${result.studentCount === 1 ? "estudante" : "estudantes"}).`,
+        );
+      } else {
+        toast.info("Nenhuma disciplina na recuperação final precisava de até 2 pontos nesta turma.");
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Falha ao aplicar a aprovação automática.");
+    } finally {
+      setAutoApproving(false);
+    }
+  }
+  async function reopenClass() {
+    if (reopening) return;
+    setReopening(true);
+    setActionError("");
+    try {
+      await councilFetch(`/api/class-councils/${councilId}/classes/${classId}/reopen`, { method: "POST", body: "{}" });
+      if (patchWorkspace) {
+        patchWorkspace((current) => ({
+          ...current,
+          class: { ...current.class, status: "in_progress" },
+          readOnly: current.council.status === "completed",
+        }));
+      } else {
+        await reload();
+      }
+      toast.success("Turma reaberta para edição.");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Falha ao reabrir a turma.");
+    } finally {
+      setReopening(false);
+    }
+  }
   function goToNextClass() {
     if (initialData.nextClass) {
       router.push(`/hub/conselhos/${councilId}/turmas/${initialData.nextClass.id}`);
@@ -481,7 +590,56 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <div className="mb-5 flex flex-wrap items-start justify-between gap-4"><div><Button variant="ghost" asChild className="mb-2 -ml-3"><Link href={`/hub/conselhos/${councilId}`}><ArrowLeft className="h-4 w-4" />Voltar ao conselho</Link></Button><div className="flex items-center gap-3"><h1 className="text-2xl font-bold">Turma {initialData.class.display_name}</h1><Badge variant="secondary" className={classStatusBadgeClass(initialData.class.status)}>{classStatusLabel(initialData.class.status)}</Badge>{isFinalTerm && <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">Conselho Final · 4º bim.</Badge>}</div><p className="mt-1 text-sm text-muted-foreground">{initialData.class.official_code} · {initialData.students.length} estudantes</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/imprimir`}><Printer className="h-4 w-4" />{isFinalTerm ? "Relatório de decisões" : "Imprimir resumo"}</Link></Button>{isFinalTerm && <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/ajustes/imprimir`}><ClipboardList className="h-4 w-4" />Ajustes de nota</Link></Button>}{hasPendingSaves ? <Button variant="outline" disabled title="Aguarde o salvamento das alterações antes de imprimir os estudantes."><Loader2 className="h-4 w-4 animate-spin" />Salvando alterações</Button> : <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/estudantes/imprimir`}><Printer className="h-4 w-4" />Imprimir estudantes</Link></Button>}{!initialData.readOnly && <Button onClick={() => setCompletionDialogOpen(true)} disabled={completing || hasPendingSaves} title={hasPendingSaves ? "Aguarde o salvamento das alterações antes de concluir." : undefined}>{completing || hasPendingSaves ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{completing ? "Concluindo" : hasPendingSaves ? "Salvando alterações" : "Concluir turma"}</Button>}{initialData.class.status === "completed" && initialData.council.status !== "completed" && <Button variant="outline" onClick={reopenClass} disabled={reopening}><RotateCcw className={`h-4 w-4 ${reopening ? "animate-spin" : ""}`} />{reopening ? "Reabrindo" : "Reabrir turma"}</Button>}{initialData.class.status === "completed" && initialData.nextClass && <Button onClick={goToNextClass}><ArrowRight className="h-4 w-4" />Próxima turma</Button>}</div></div>
+    <AlertDialog open={autoApproveDialogOpen} onOpenChange={(open) => { if (!autoApproving) setAutoApproveDialogOpen(open); }}>
+      <AlertDialogContent className="sm:max-w-xl">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Aprovar automaticamente quem precisa de até 2,0 pontos?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Todas as disciplinas em recuperação final com soma anual a partir de 22,0 pontos (faltando até 2,0 pontos para 24,0) serão marcadas como <strong>Aprovado (Conselho)</strong> e incluídas no Relatório de Ajustes de Nota. Reprovados por frequência, desistentes e transferidos não são alterados.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {autoApproveCandidates.length > 0 ? (
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-foreground">
+              {autoApproveSubjectCount} {autoApproveSubjectCount === 1 ? "disciplina" : "disciplinas"} de {autoApproveCandidates.length} {autoApproveCandidates.length === 1 ? "estudante" : "estudantes"} na turma {initialData.class.display_name}:
+            </p>
+            <div className="max-h-64 space-y-2 overflow-y-auto rounded-xl border bg-muted/20 p-3">
+              {autoApproveCandidates.map((student) => (
+                <div key={student.enrollmentId} className="rounded-lg border bg-background px-3 py-2 text-sm">
+                  <p className="font-semibold text-foreground">{student.studentName}</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {student.subjects.map((subject) => (
+                      <Badge key={subject.subjectId} variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-normal text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+                        {shortSubjectName(subject.subjectName)} · {subject.accumulatedPoints.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 })} pts (falta {subject.missingPoints.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 })})
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">Você pode desmarcar qualquer disciplina individualmente depois, se necessário.</p>
+          </div>
+        ) : (
+          <p className="rounded-xl border bg-muted/30 p-3 text-sm text-muted-foreground">
+            Não há disciplinas em recuperação final precisando de até 2,0 pontos nesta turma.
+          </p>
+        )}
+        {actionError && <div className="flex items-center gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" />{actionError}</div>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={autoApproving}>Cancelar</AlertDialogCancel>
+          <Button
+            type="button"
+            disabled={autoApproving || hasPendingSaves || autoApproveSubjectCount === 0}
+            onClick={() => void applyAutoApproveCloseGrades()}
+            className="bg-emerald-600 text-white hover:bg-emerald-700"
+          >
+            {autoApproving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+            {autoApproving ? "Aplicando" : `Confirmar aprovação (${autoApproveSubjectCount})`}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-4"><div><Button variant="ghost" asChild className="mb-2 -ml-3"><Link href={`/hub/conselhos/${councilId}`}><ArrowLeft className="h-4 w-4" />Voltar ao conselho</Link></Button><div className="flex items-center gap-3"><h1 className="text-2xl font-bold">Turma {initialData.class.display_name}</h1><Badge variant="secondary" className={classStatusBadgeClass(initialData.class.status)}>{classStatusLabel(initialData.class.status)}</Badge>{isFinalTerm && <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">Conselho Final · 4º bim.</Badge>}</div><p className="mt-1 text-sm text-muted-foreground">{initialData.class.official_code} · {initialData.students.length} estudantes</p></div><div className="flex flex-wrap gap-2"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline"><Printer className="h-4 w-4" />Relatórios<ChevronDown className="h-4 w-4 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent className="w-72"><DropdownMenuItem asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/imprimir`} className="items-start"><Printer className="mt-0.5 h-4 w-4 text-muted-foreground" /><div className="min-w-0"><p className="font-medium leading-tight">{isFinalTerm ? "Relatório de decisões" : "Imprimir resumo"}</p><p className="mt-0.5 text-xs text-muted-foreground">{isFinalTerm ? "Resumo e deliberações da turma" : "Resumo pedagógico da turma"}</p></div></Link></DropdownMenuItem>{isFinalTerm && <><DropdownMenuItem asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/fluxo/imprimir`} className="items-start"><BarChart3 className="mt-0.5 h-4 w-4 text-muted-foreground" /><div className="min-w-0"><p className="font-medium leading-tight">Relatório de fluxo</p><p className="mt-0.5 text-xs text-muted-foreground">Risco de retenção e efetivamente reprovados</p></div></Link></DropdownMenuItem><DropdownMenuItem asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/divulgacao/imprimir`} className="items-start"><Megaphone className="mt-0.5 h-4 w-4 text-muted-foreground" /><div className="min-w-0"><p className="font-medium leading-tight">Divulgação alunos</p><p className="mt-0.5 text-xs text-muted-foreground">Lista ou matriz de finais e reprovados</p></div></Link></DropdownMenuItem><DropdownMenuItem asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/divulgacao-professores/imprimir`} className="items-start"><GraduationCap className="mt-0.5 h-4 w-4 text-muted-foreground" /><div className="min-w-0"><p className="font-medium leading-tight">Divulgação professores</p><p className="mt-0.5 text-xs text-muted-foreground">Finais e reprovados por disciplina</p></div></Link></DropdownMenuItem><DropdownMenuItem asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/ajustes/imprimir`} className="items-start justify-between"><div className="flex items-start gap-2.5"><ClipboardList className="mt-0.5 h-4 w-4 text-muted-foreground" /><div className="min-w-0"><p className="font-medium leading-tight">Ajustes de nota</p><p className="mt-0.5 text-xs text-muted-foreground">Ajustes e finais liberadas no SIGEduc</p></div></div>{finalSummary && finalSummary.totalAdjustments > 0 ? <Badge variant="secondary" className="ml-2 shrink-0 px-1.5 py-0 text-xs tabular-nums">{finalSummary.totalAdjustments}</Badge> : null}</Link></DropdownMenuItem></>}<DropdownMenuSeparator />{hasPendingSaves ? <DropdownMenuItem disabled className="items-start"><Loader2 className="mt-0.5 h-4 w-4 animate-spin text-muted-foreground" /><div className="min-w-0"><p className="font-medium leading-tight">Salvando alterações</p><p className="mt-0.5 text-xs text-muted-foreground">Aguarde antes de imprimir os estudantes</p></div></DropdownMenuItem> : <DropdownMenuItem asChild><Link href={`/hub/conselhos/${councilId}/turmas/${classId}/estudantes/imprimir`} className="items-start"><UserRound className="mt-0.5 h-4 w-4 text-muted-foreground" /><div className="min-w-0"><p className="font-medium leading-tight">Imprimir estudantes</p><p className="mt-0.5 text-xs text-muted-foreground">Fichas individuais de resultados</p></div></Link></DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>{isFinalTerm && !initialData.readOnly && <Button type="button" variant="outline" onClick={() => setAutoApproveDialogOpen(true)} disabled={autoApproving || hasPendingSaves || autoApproveSubjectCount === 0} title={autoApproveSubjectCount === 0 ? "Nenhuma disciplina na final faltando até 2,0 pontos nesta turma." : `Marcar automaticamente ${autoApproveSubjectCount} ${autoApproveSubjectCount === 1 ? "disciplina" : "disciplinas"} em final com 22,0+ pontos como aprovada`} className={autoApproveSubjectCount > 0 ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-950/70" : ""}><Wand2 className="h-4 w-4" />Aprovar ≤ 2 pts{autoApproveSubjectCount > 0 && <Badge variant="secondary" className="ml-0.5 bg-emerald-600 px-1.5 py-0 text-[11px] text-white tabular-nums">{autoApproveSubjectCount}</Badge>}</Button>}{!initialData.readOnly && <Button onClick={() => setCompletionDialogOpen(true)} disabled={completing || hasPendingSaves} title={hasPendingSaves ? "Aguarde o salvamento das alterações antes de concluir." : undefined}>{completing || hasPendingSaves ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{completing ? "Concluindo" : hasPendingSaves ? "Salvando alterações" : "Concluir turma"}</Button>}{initialData.class.status === "completed" && initialData.council.status !== "completed" && <Button variant="outline" onClick={reopenClass} disabled={reopening}><RotateCcw className={`h-4 w-4 ${reopening ? "animate-spin" : ""}`} />{reopening ? "Reabrindo" : "Reabrir turma"}</Button>}{initialData.class.status === "completed" && initialData.nextClass && <Button onClick={goToNextClass}><ArrowRight className="h-4 w-4" />Próxima turma</Button>}</div></div>
     {isFinalTerm && finalSummary && <FinalSummaryStrip summary={finalSummary} schoolFlowSummary={schoolFlowSummary} isThirdGrade={isThirdGrade} canEditSettings={initialData.council.status !== "completed"} savingSettings={savingCouncilSettings} onSaveTarget={(next) => updateCouncilSetting({ flowTargetRate: next })} />}
     {actionError && <div className="mb-4 flex items-center gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4" />{actionError}</div>}{initialData.readOnly && <div className="mb-4 flex items-center gap-2 rounded-xl border bg-muted/60 p-3 text-sm"><CheckCircle2 className="h-4 w-4" /><span><strong>Reunião concluída.</strong> {isFinalTerm ? "As deliberações e ajustes estão protegidos." : "As anotações pedagógicas estão protegidas; o status, responsável, prazo e retorno das intervenções continuam editáveis."}{initialData.council.status !== "completed" ? " Reabra a turma somente para corrigir os registros da reunião." : ""}</span></div>}
     <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as WorkspaceTab)}>
@@ -504,7 +662,7 @@ export function ClassWorkspace({ initialData, councilId, classId, reload }: { in
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="students" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><div className="grid min-h-[680px] overflow-visible rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card"><aside className="flex flex-col border-b lg:border-b-0 lg:border-r">{isFinalTerm ? <div className="shrink-0 space-y-2 border-b p-3"><div className="flex items-center gap-1.5"><button type="button" onClick={() => setFinalDeliberationOnly((v) => !v)} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${finalDeliberationOnly ? "border-primary bg-primary text-primary-foreground" : "bg-muted/40 text-foreground hover:bg-muted"}`}>Deliberação<span className={`rounded-full px-1 text-[10px] tabular-nums ${finalDeliberationOnly ? "bg-primary-foreground/20" : "bg-background"}`}>{finalSummary?.forDeliberationCount ?? 0}</span></button><button type="button" onClick={() => setFinalCertaintyFilter((current) => (current === "undefined" ? "all" : "undefined"))} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${finalCertaintyFilter === "undefined" ? "border-amber-500 bg-amber-500 text-white" : "border-dashed bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}><HelpCircle className="h-3 w-3" />Indefinido</button><button type="button" onClick={() => setShowMoreFinalFilters((v) => !v)} aria-expanded={showMoreFinalFilters} className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${showMoreFinalFilters || extraActiveFinalFilterCount > 0 ? "border-primary/40 bg-primary/10 text-primary" : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}><SlidersHorizontal className="h-3 w-3" /><span>Mais</span>{extraActiveFinalFilterCount > 0 && <span className="rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground tabular-nums">{extraActiveFinalFilterCount}</span>}<ChevronDown className={`h-3 w-3 transition-transform ${showMoreFinalFilters ? "rotate-180" : ""}`} /></button></div><AnimatePresence initial={false}>{showMoreFinalFilters && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.16, ease: "easeOut" }} className="overflow-hidden"><div className="space-y-1.5 border-t pt-2"><div className="flex flex-wrap gap-1.5">{(isThirdGrade ? (["approved", "failed_grade", "no_result", "dropout", "transferred"] as FinalStudentStatus[]) : (["approved", "partial_progression", "failed_grade", "failed_attendance", "no_result", "dropout", "transferred"] as FinalStudentStatus[])).map((status) => { const active = finalStatusFilters.includes(status); const label = status === "partial_progression" ? "Prog. parcial" : status === "failed_grade" ? (isThirdGrade ? "Reprovado" : "Repr. nota") : status === "failed_attendance" ? "Repr. freq." : status === "no_result" ? "Sem result." : finalStatusLabel(status, initialData.class.grade_level); return <button key={status} type="button" onClick={() => toggleFinalStatusFilter(status)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${active ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}>{label}</button>; })}</div><div className="flex flex-wrap gap-1.5"><button type="button" onClick={() => setFinalCertaintyFilter((current) => (current === "defined" ? "all" : "defined"))} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalCertaintyFilter === "defined" ? "border-emerald-600 bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}><CheckCircle2 className="h-3 w-3" />Definido</button><button type="button" onClick={() => setFinalAdjustmentOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalAdjustmentOnly ? "border-sky-600 bg-sky-600 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}>Com ajuste</button><button type="button" onClick={() => setFinalMissingGradeOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalMissingGradeOnly ? "border-slate-700 bg-slate-700 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}>Nota pendente</button><button type="button" onClick={() => setFinalDiscussedOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalDiscussedOnly ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}>Discutidos</button></div></div></motion.div>}</AnimatePresence><div className="flex items-center gap-2"><Select value={studentOrder} onValueChange={(value) => setStudentOrder(value as "priority" | "report")}><SelectTrigger aria-label="Ordenar estudantes" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="priority">Prioridade de deliberação</SelectItem><SelectItem value="report">Ordem do relatório (SIGEduc)</SelectItem></SelectContent></Select>{hasActiveFinalFilters && <button type="button" onClick={clearFinalFilters} className="shrink-0 text-xs font-medium text-muted-foreground hover:text-foreground">Limpar ({students.length})</button>}</div></div> : <div className="grid shrink-0 gap-2 border-b p-3"><Select value={filter} onValueChange={setFilter}><SelectTrigger aria-label="Filtrar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todos os estudantes</SelectItem><SelectItem value="monitoring">Em monitoramento</SelectItem><SelectItem value="risk">Em risco</SelectItem><SelectItem value="attendance">Baixa frequência</SelectItem><SelectItem value="infrequent">Infrequentes</SelectItem><SelectItem value="dropout">Desistentes</SelectItem><SelectItem value="transferred">Transferidos</SelectItem><SelectItem value="worsened">Pioraram</SelectItem><SelectItem value="discussed">Discutidos</SelectItem><SelectItem value="intervention">Com intervenção</SelectItem></SelectContent></Select><Select value={studentOrder} onValueChange={(value) => setStudentOrder(value as "priority" | "report")}><SelectTrigger aria-label="Ordenar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="priority">Prioridade pedagógica</SelectItem><SelectItem value="report">Ordem do relatório (SIGEduc)</SelectItem></SelectContent></Select></div>}<TooltipProvider delayDuration={550}><div className="lg:relative lg:min-h-[420px] lg:flex-1"><div className="max-h-[420px] overflow-y-auto p-2 lg:absolute lg:inset-0 lg:max-h-none">{students.map((student) => { const finalEval = isFinalTerm ? finalEvaluationsByEnrollment.get(student.enrollmentId) : null; const isSelected = selected?.enrollmentId === student.enrollmentId; return <div key={student.enrollmentId} className={`mb-1 flex w-full items-center rounded-xl transition ${isSelected ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}><button onClick={() => void chooseStudent(student.enrollmentId)} className="min-w-0 flex-1 p-3 text-left"><div className="flex items-start justify-between gap-2"><span className="min-w-0"><span className="flex min-w-0 items-center gap-1.5 text-sm font-medium leading-tight"><span className="truncate">{student.name}</span>{!isFinalTerm && student.alerts.evolution === "worsened" && <Tooltip><TooltipTrigger asChild><span aria-label={`${student.name} piorou em relação ao bimestre anterior`} className={`shrink-0 ${isSelected ? "text-primary-foreground" : "text-rose-600 dark:text-rose-400"}`}><TrendingDown className="h-4 w-4" /></span></TooltipTrigger><TooltipContent side="top" className="max-w-72">Passou de {student.alerts.previousLowGradeCount ?? 0} para {student.alerts.currentLowGradeCount} disciplinas fora do ritmo esperado.</TooltipContent></Tooltip>}</span>{isFinalTerm && finalEval ? <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs"><span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${isSelected ? "bg-primary-foreground/15 text-primary-foreground" : finalEval.status === "approved" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" : finalEval.status === "partial_progression" ? "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200" : finalEval.status === "no_result" ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200" : finalEval.status === "transferred" ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300" : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"} ${finalEval.certainty === "undefined" ? "border border-dashed border-current/50" : ""}`}>{finalEval.certainty === "undefined" ? <HelpCircle className="h-3 w-3 shrink-0" /> : <CheckCircle2 className="h-3 w-3 shrink-0" />}{finalStatusLabel(finalEval.status, finalEval.gradeLevel)}{finalEval.certainty === "undefined" && finalEval.hasHardFinal && <AlertTriangle className="h-3 w-3 shrink-0" />}</span>{finalEval.adjustmentSubjects.length > 0 && <span className={`text-[11px] ${isSelected ? "text-primary-foreground/80" : "text-sky-700 dark:text-sky-400"}`}>{finalEval.adjustmentSubjects.length} aj.</span>}</span> : drafts[student.enrollmentId]?.attendanceSituation !== "regular" && <span className={`mt-1 block text-sm font-semibold ${isSelected ? "text-primary-foreground/80" : drafts[student.enrollmentId]?.attendanceSituation === "dropout" ? "text-rose-600 dark:text-rose-400" : drafts[student.enrollmentId]?.attendanceSituation === "transferred" ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400"}`}>{STUDENT_SITUATION_LABELS[drafts[student.enrollmentId]?.attendanceSituation ?? "regular"]}</span>}</span>{drafts[student.enrollmentId]?.discussed && <Check className="h-4 w-4 shrink-0" />}</div></button>{!isFinalTerm && student.alerts.atRisk && <Tooltip><TooltipTrigger asChild><button type="button" aria-label={`Ver risco de ${student.name}`} className={`mr-2 grid h-8 w-8 shrink-0 place-items-center rounded-full outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${isSelected ? "text-primary-foreground hover:bg-primary-foreground/10" : "text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950"}`}><CircleAlert className="h-5 w-5" /></button></TooltipTrigger><TooltipContent side="right" sideOffset={8} className="max-w-80 p-3"><p className="mb-1 font-semibold">Risco identificado</p><ul className="space-y-1">{student.alerts.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></TooltipContent></Tooltip>}</div>; })}</div></div></TooltipProvider></aside>{selected ? (isFinalTerm && finalEvaluationsByEnrollment.get(selected.enrollmentId) ? <FinalStudentPanel student={selected} evaluation={finalEvaluationsByEnrollment.get(selected.enrollmentId)!} considerItineraries={considerItineraries} className={initialData.class.display_name} draft={drafts[selected.enrollmentId]} readOnly={initialData.readOnly} state={saveState[selected.enrollmentId] ?? "idle"} updateDraft={updateDraft} retry={() => void saveStudent(selected.enrollmentId)} previous={selectedIndex > 0 ? () => void chooseStudent(students[selectedIndex - 1].enrollmentId) : undefined} next={selectedIndex >= 0 && selectedIndex < students.length - 1 ? () => void chooseStudent(students[selectedIndex + 1].enrollmentId) : undefined} councilId={councilId} classId={classId} /> : <StudentPanel student={selected} interventions={studentInterventions[selected.enrollmentId] ?? selected.interventions} setInterventions={(update) => updateStudentInterventions(selected.enrollmentId, update)} setOperationPending={setOperationPending} className={initialData.class.display_name} draft={drafts[selected.enrollmentId]} readOnly={initialData.readOnly} term={initialData.council.term} state={saveState[selected.enrollmentId] ?? "idle"} updateDraft={updateDraft} retry={() => void saveStudent(selected.enrollmentId)} previous={selectedIndex > 0 ? () => void chooseStudent(students[selectedIndex - 1].enrollmentId) : undefined} next={selectedIndex >= 0 && selectedIndex < students.length - 1 ? () => void chooseStudent(students[selectedIndex + 1].enrollmentId) : undefined} councilId={councilId} classId={classId} />) : <div className="grid place-items-center p-10 text-sm text-muted-foreground">Nenhum estudante neste filtro.</div>}</div></TabsContent>
+      <TabsContent value="students" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><div className="grid min-h-[680px] overflow-visible rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card"><aside className="flex flex-col border-b lg:border-b-0 lg:border-r">{isFinalTerm ? <div className="shrink-0 space-y-2 border-b p-3"><div className="flex items-center gap-1.5"><button type="button" onClick={() => setFinalDeliberationOnly((v) => !v)} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${finalDeliberationOnly ? "border-primary bg-primary text-primary-foreground" : "bg-muted/40 text-foreground hover:bg-muted"}`}>Deliberação<span className={`rounded-full px-1 text-[10px] tabular-nums ${finalDeliberationOnly ? "bg-primary-foreground/20" : "bg-background"}`}>{finalSummary?.forDeliberationCount ?? 0}</span></button><button type="button" onClick={() => setFinalCertaintyFilter((current) => (current === "undefined" ? "all" : "undefined"))} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${finalCertaintyFilter === "undefined" ? "border-amber-500 bg-amber-500 text-white" : "border-dashed bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}><HelpCircle className="h-3 w-3" />Indefinido</button><button type="button" onClick={() => setShowMoreFinalFilters((v) => !v)} aria-expanded={showMoreFinalFilters} className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition ${showMoreFinalFilters || extraActiveFinalFilterCount > 0 ? "border-primary/40 bg-primary/10 text-primary" : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}><SlidersHorizontal className="h-3 w-3" /><span>Mais</span>{extraActiveFinalFilterCount > 0 && <span className="rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground tabular-nums">{extraActiveFinalFilterCount}</span>}<ChevronDown className={`h-3 w-3 transition-transform ${showMoreFinalFilters ? "rotate-180" : ""}`} /></button></div><AnimatePresence initial={false}>{showMoreFinalFilters && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.16, ease: "easeOut" }} className="overflow-hidden"><div className="space-y-1.5 border-t pt-2"><div className="flex flex-wrap gap-1.5">{(isThirdGrade ? (["approved", "failed_grade", "no_result", "dropout", "transferred"] as FinalStudentStatus[]) : (["approved", "partial_progression", "failed_grade", "failed_attendance", "no_result", "dropout", "transferred"] as FinalStudentStatus[])).map((status) => { const active = finalStatusFilters.includes(status); const label = status === "partial_progression" ? "Prog. parcial" : status === "failed_grade" ? (isThirdGrade ? "Reprovado" : "Repr. nota") : status === "failed_attendance" ? "Repr. freq." : status === "no_result" ? "Sem result." : finalStatusLabel(status, initialData.class.grade_level); return <button key={status} type="button" onClick={() => toggleFinalStatusFilter(status)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${active ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}>{label}</button>; })}</div><div className="flex flex-wrap gap-1.5"><button type="button" onClick={() => setFinalCertaintyFilter((current) => (current === "defined" ? "all" : "defined"))} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalCertaintyFilter === "defined" ? "border-emerald-600 bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}><CheckCircle2 className="h-3 w-3" />Definido</button><button type="button" onClick={() => setFinalAdjustmentOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalAdjustmentOnly ? "border-sky-600 bg-sky-600 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}>Com ajuste</button><button type="button" onClick={() => setFinalMissingGradeOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalMissingGradeOnly ? "border-slate-700 bg-slate-700 text-white" : "bg-background text-muted-foreground hover:bg-muted"}`}>Nota pendente</button><button type="button" onClick={() => setFinalDiscussedOnly((v) => !v)} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${finalDiscussedOnly ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}>Discutidos</button></div></div></motion.div>}</AnimatePresence><div className="flex items-center gap-2"><Select value={studentOrder} onValueChange={(value) => setStudentOrder(value as "priority" | "report")}><SelectTrigger aria-label="Ordenar estudantes" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="priority">Prioridade de deliberação</SelectItem><SelectItem value="report">Ordem do relatório (SIGEduc)</SelectItem></SelectContent></Select>{hasActiveFinalFilters && <button type="button" onClick={clearFinalFilters} className="shrink-0 text-xs font-medium text-muted-foreground hover:text-foreground">Limpar ({students.length})</button>}</div></div> : <div className="grid shrink-0 gap-2 border-b p-3"><Select value={filter} onValueChange={setFilter}><SelectTrigger aria-label="Filtrar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todos os estudantes</SelectItem><SelectItem value="monitoring">Em monitoramento</SelectItem><SelectItem value="risk">Em risco</SelectItem><SelectItem value="attendance">Baixa frequência</SelectItem><SelectItem value="infrequent">Infrequentes</SelectItem><SelectItem value="dropout">Desistentes</SelectItem><SelectItem value="transferred">Transferidos</SelectItem><SelectItem value="worsened">Pioraram</SelectItem><SelectItem value="discussed">Discutidos</SelectItem><SelectItem value="intervention">Com intervenção</SelectItem></SelectContent></Select><Select value={studentOrder} onValueChange={(value) => setStudentOrder(value as "priority" | "report")}><SelectTrigger aria-label="Ordenar estudantes"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="priority">Prioridade pedagógica</SelectItem><SelectItem value="report">Ordem do relatório (SIGEduc)</SelectItem></SelectContent></Select></div>}<TooltipProvider delayDuration={550}><div className="lg:relative lg:min-h-[420px] lg:flex-1"><div className="max-h-[420px] overflow-y-auto p-2 lg:absolute lg:inset-0 lg:max-h-none">{students.map((student) => { const finalEval = isFinalTerm ? finalEvaluationsByEnrollment.get(student.enrollmentId) : null; const isSelected = selected?.enrollmentId === student.enrollmentId; return <div key={student.enrollmentId} className={`mb-1 flex w-full items-center rounded-xl transition ${isSelected ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}><button onClick={() => void chooseStudent(student.enrollmentId)} className="min-w-0 flex-1 p-3 text-left"><div className="flex items-start justify-between gap-2"><span className="min-w-0"><span className="flex min-w-0 items-center gap-1.5 text-sm font-medium leading-tight"><span className="truncate">{student.name}</span>{!isFinalTerm && student.alerts.evolution === "worsened" && <Tooltip><TooltipTrigger asChild><span aria-label={`${student.name} piorou em relação ao bimestre anterior`} className={`shrink-0 ${isSelected ? "text-primary-foreground" : "text-rose-600 dark:text-rose-400"}`}><TrendingDown className="h-4 w-4" /></span></TooltipTrigger><TooltipContent side="top" className="max-w-72">Passou de {student.alerts.previousLowGradeCount ?? 0} para {student.alerts.currentLowGradeCount} disciplinas fora do ritmo esperado.</TooltipContent></Tooltip>}</span>{isFinalTerm && finalEval ? <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs"><span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${isSelected ? "bg-primary-foreground/15 text-primary-foreground" : finalEval.status === "approved" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" : finalEval.status === "partial_progression" ? "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200" : finalEval.status === "no_result" ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200" : finalEval.status === "transferred" ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300" : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"} ${finalEval.certainty === "undefined" ? "border border-dashed border-current/50" : ""}`}>{finalEval.certainty === "undefined" ? <HelpCircle className="h-3 w-3 shrink-0" /> : <CheckCircle2 className="h-3 w-3 shrink-0" />}{finalStatusLabel(finalEval.status, finalEval.gradeLevel)}{finalEval.certainty === "undefined" && finalEval.hasHardFinal && <AlertTriangle className="h-3 w-3 shrink-0" />}</span>{(finalEval.adjustmentSubjects.length + finalEval.allowedFinalExamSubjects.length) > 0 && <span className={`text-[11px] ${isSelected ? "text-primary-foreground/80" : "text-sky-700 dark:text-sky-400"}`}>{finalEval.adjustmentSubjects.length + finalEval.allowedFinalExamSubjects.length} aj.</span>}</span> : drafts[student.enrollmentId]?.attendanceSituation !== "regular" && <span className={`mt-1 block text-sm font-semibold ${isSelected ? "text-primary-foreground/80" : drafts[student.enrollmentId]?.attendanceSituation === "dropout" ? "text-rose-600 dark:text-rose-400" : drafts[student.enrollmentId]?.attendanceSituation === "transferred" ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400"}`}>{STUDENT_SITUATION_LABELS[drafts[student.enrollmentId]?.attendanceSituation ?? "regular"]}</span>}</span>{drafts[student.enrollmentId]?.discussed && <Check className="h-4 w-4 shrink-0" />}</div></button>{!isFinalTerm && student.alerts.atRisk && <Tooltip><TooltipTrigger asChild><button type="button" aria-label={`Ver risco de ${student.name}`} className={`mr-2 grid h-8 w-8 shrink-0 place-items-center rounded-full outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${isSelected ? "text-primary-foreground hover:bg-primary-foreground/10" : "text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950"}`}><CircleAlert className="h-5 w-5" /></button></TooltipTrigger><TooltipContent side="right" sideOffset={8} className="max-w-80 p-3"><p className="mb-1 font-semibold">Risco identificado</p><ul className="space-y-1">{student.alerts.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></TooltipContent></Tooltip>}</div>; })}</div></div></TooltipProvider></aside>{selected ? (isFinalTerm && finalEvaluationsByEnrollment.get(selected.enrollmentId) ? <FinalStudentPanel student={selected} evaluation={finalEvaluationsByEnrollment.get(selected.enrollmentId)!} considerItineraries={considerItineraries} className={initialData.class.display_name} draft={drafts[selected.enrollmentId]} readOnly={initialData.readOnly} state={saveState[selected.enrollmentId] ?? "idle"} updateDraft={updateDraft} retry={() => void saveStudent(selected.enrollmentId)} previous={selectedIndex > 0 ? () => void chooseStudent(students[selectedIndex - 1].enrollmentId) : undefined} next={selectedIndex >= 0 && selectedIndex < students.length - 1 ? () => void chooseStudent(students[selectedIndex + 1].enrollmentId) : undefined} councilId={councilId} classId={classId} /> : <StudentPanel student={selected} interventions={studentInterventions[selected.enrollmentId] ?? selected.interventions} setInterventions={(update) => updateStudentInterventions(selected.enrollmentId, update)} setOperationPending={setOperationPending} className={initialData.class.display_name} draft={drafts[selected.enrollmentId]} readOnly={initialData.readOnly} term={initialData.council.term} state={saveState[selected.enrollmentId] ?? "idle"} updateDraft={updateDraft} retry={() => void saveStudent(selected.enrollmentId)} previous={selectedIndex > 0 ? () => void chooseStudent(students[selectedIndex - 1].enrollmentId) : undefined} next={selectedIndex >= 0 && selectedIndex < students.length - 1 ? () => void chooseStudent(students[selectedIndex + 1].enrollmentId) : undefined} councilId={councilId} classId={classId} />) : <div className="grid place-items-center p-10 text-sm text-muted-foreground">Nenhum estudante neste filtro.</div>}</div></TabsContent>
       <TabsContent forceMount value="class" className="data-[state=inactive]:hidden data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300">{isFinalTerm ? <FinalClassAnalysisEditor data={initialData} councilId={councilId} classId={classId} setOperationPending={setOperationPending} /> : <CollectiveEditor data={initialData} councilId={councilId} classId={classId} setOperationPending={setOperationPending} onInterventionCountChange={setClassInterventionCount} />}</TabsContent>
       <TabsContent value="occurrences" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><ClassOccurrencesPanel councilId={councilId} classId={classId} active={activeTab === "occurrences"} /></TabsContent>
       <TabsContent value="participants" className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 data-[state=active]:duration-300"><ParticipantsEditor data={initialData} councilId={councilId} classId={classId} reload={reload} setOperationPending={setOperationPending} /></TabsContent>

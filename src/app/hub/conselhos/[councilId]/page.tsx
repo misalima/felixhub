@@ -4,12 +4,13 @@ import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { AlertCircle, ArrowLeft, ArrowUpRight, BookOpenCheck, CalendarDays, CheckCircle2, ChevronRight, CircleAlert, ClipboardCheck, ClipboardList, Clock3, Download, HelpCircle, Loader2, Printer, RefreshCw, RotateCcw, Search, ShieldAlert, Trash2, TrendingDown, Upload, Users } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowUpRight, BarChart3, BookOpenCheck, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, ClipboardList, Clock3, Download, GraduationCap, HelpCircle, Loader2, Megaphone, Printer, RefreshCw, RotateCcw, Search, ShieldAlert, Trash2, TrendingDown, Upload, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { FinalStatusBadge, FlowTargetBar, ItineraryToggleControl } from "@/components/class-council/FinalCouncilWidgets";
 import { CouncilOverviewSkeleton } from "@/components/class-council/LoadingSkeletons";
@@ -396,8 +397,72 @@ export default function CouncilDashboardPage() {
     <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
       <div><div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold">{council.school_year} · {council.term}º bimestre</h1><Badge>{statusLabels[council.status] ?? council.status}</Badge>{isFinalTerm && <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">Conselho Final</Badge>}</div><p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays className="h-4 w-4" />{new Date(`${council.meeting_date}T12:00:00`).toLocaleDateString("pt-BR")} · Ensino Regular</p></div>
       <div className="flex flex-wrap gap-2">
-        {council.current_import_id && <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/imprimir`}><Printer className="h-4 w-4" />{isFinalTerm ? "Relatório de decisões" : "Imprimir"}</Link></Button>}
-        {isFinalTerm && council.current_import_id && <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/ajustes/imprimir`}><ClipboardList className="h-4 w-4" />Relatório de ajustes{finalSummary && finalSummary.totalAdjustments > 0 ? <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-xs tabular-nums">{finalSummary.totalAdjustments}</Badge> : null}</Link></Button>}
+        {council.current_import_id && (isFinalTerm ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline">
+                <Printer className="h-4 w-4" />
+                Relatórios
+                <ChevronDown className="h-4 w-4 opacity-70" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-72">
+              <DropdownMenuItem asChild>
+                <Link href={`/hub/conselhos/${councilId}/imprimir`} className="items-start">
+                  <Printer className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <p className="font-medium leading-tight">Relatório de decisões</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">Resumo completo do conselho e fluxo</p>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/hub/conselhos/${councilId}/fluxo/imprimir`} className="items-start">
+                  <BarChart3 className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <p className="font-medium leading-tight">Relatório de fluxo</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">Fluxo por série, risco de retenção e reprovados</p>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/hub/conselhos/${councilId}/divulgacao/imprimir`} className="items-start">
+                  <Megaphone className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <p className="font-medium leading-tight">Divulgação alunos</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">Lista ou matriz de finais e reprovados</p>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/hub/conselhos/${councilId}/divulgacao-professores/imprimir`} className="items-start">
+                  <GraduationCap className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <p className="font-medium leading-tight">Divulgação professores</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">Finais e reprovados por turma e disciplina</p>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <Link href={`/hub/conselhos/${councilId}/ajustes/imprimir`} className="items-start justify-between">
+                  <div className="flex items-start gap-2.5">
+                    <ClipboardList className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                    <div className="min-w-0">
+                      <p className="font-medium leading-tight">Relatório de ajustes</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">Ajustes de nota e finais liberadas</p>
+                    </div>
+                  </div>
+                  {finalSummary && finalSummary.totalAdjustments > 0 ? (
+                    <Badge variant="secondary" className="ml-2 shrink-0 px-1.5 py-0 text-xs tabular-nums">{finalSummary.totalAdjustments}</Badge>
+                  ) : null}
+                </Link>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/imprimir`}><Printer className="h-4 w-4" />Imprimir</Link></Button>
+        ))}
         {!isFinalTerm && <Button variant="outline" asChild><Link href="/hub/intervencoes"><ClipboardCheck className="h-4 w-4" />Acompanhar intervenções</Link></Button>}
         {!council.current_import_id ? <Button asChild><Link href={`/hub/conselhos/${councilId}/importar`}><Upload className="h-4 w-4" />Importar relatório</Link></Button> : council.status !== "completed" && <Button variant="outline" asChild><Link href={`/hub/conselhos/${councilId}/importar`}><RefreshCw className="h-4 w-4" />Nova versão</Link></Button>}
         {council.status === "completed" && <AlertDialog>
