@@ -55,7 +55,7 @@ function PrintHeader({ title, subtitle }: { title: string; subtitle: string }) {
   </header>;
 }
 
-export function CouncilPrintShell({ backHref, documentTitle, compact, onCompactChange, children }: { backHref: string; documentTitle: string; compact: boolean; onCompactChange: (compact: boolean) => void; children: React.ReactNode }) {
+export function CouncilPrintShell({ backHref, documentTitle, compact, onCompactChange, orientation = "portrait", toolbarExtra, children }: { backHref: string; documentTitle: string; compact: boolean; onCompactChange: (compact: boolean) => void; orientation?: "portrait" | "landscape"; toolbarExtra?: React.ReactNode; children: React.ReactNode }) {
   useEffect(() => {
     const previousTitle = document.title;
     document.title = documentTitle;
@@ -67,20 +67,25 @@ export function CouncilPrintShell({ backHref, documentTitle, compact, onCompactC
     window.print();
   }
 
+  const isLandscape = orientation === "landscape";
+
   return <div className={`council-print-root min-h-screen bg-slate-100 p-4 text-slate-950 sm:p-8 print:bg-white print:p-0 ${compact ? "council-print-compact" : ""}`} data-compact={compact}>
-    <div className="council-print-controls mx-auto mb-4 flex max-w-[200mm] flex-wrap items-center justify-between gap-3">
-      <Button variant="outline" asChild><Link href={backHref}><ArrowLeft className="h-4 w-4" />Voltar</Link></Button>
-      <div className="flex items-center gap-3">
-        <button type="button" role="switch" aria-checked={compact} onClick={() => onCompactChange(!compact)} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-700 outline-none transition hover:bg-white focus-visible:ring-2 focus-visible:ring-ring">
-          <span className={`relative h-5 w-9 rounded-full transition-colors ${compact ? "bg-primary" : "bg-slate-300"}`} aria-hidden="true"><span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${compact ? "translate-x-4" : "translate-x-0"}`} /></span>
-          Modo compacto
-        </button>
-        <Button type="button" onClick={printDocument}><Printer className="h-4 w-4" />Imprimir ou salvar em PDF</Button>
+    <div className={`council-print-controls mx-auto mb-4 space-y-3 ${isLandscape ? "max-w-[285mm]" : "max-w-[200mm]"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button variant="outline" asChild><Link href={backHref}><ArrowLeft className="h-4 w-4" />Voltar</Link></Button>
+        <div className="flex items-center gap-3">
+          <button type="button" role="switch" aria-checked={compact} onClick={() => onCompactChange(!compact)} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-700 outline-none transition hover:bg-white focus-visible:ring-2 focus-visible:ring-ring">
+            <span className={`relative h-5 w-9 rounded-full transition-colors ${compact ? "bg-primary" : "bg-slate-300"}`} aria-hidden="true"><span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${compact ? "translate-x-4" : "translate-x-0"}`} /></span>
+            Modo compacto
+          </button>
+          <Button type="button" onClick={printDocument}><Printer className="h-4 w-4" />Imprimir ou salvar em PDF</Button>
+        </div>
       </div>
+      {toolbarExtra}
     </div>
-    <article className="council-print-document mx-auto min-h-[297mm] w-full max-w-[200mm] bg-white p-[12mm] shadow-lg print:min-h-0 print:p-0 print:shadow-none">{children}</article>
+    <article className={`council-print-document mx-auto w-full bg-white shadow-lg print:min-h-0 print:p-0 print:shadow-none ${isLandscape ? "min-h-[200mm] max-w-[285mm] p-[9mm]" : "min-h-[297mm] max-w-[200mm] p-[12mm]"}`}>{children}</article>
     <style jsx global>{`
-      @page { size: A4 portrait; margin: 14mm; }
+      @page { size: A4 ${isLandscape ? "landscape" : "portrait"}; margin: ${isLandscape ? "10mm" : "14mm"}; }
       .council-print-compact .council-print-header { margin-bottom: .85rem; gap: .75rem; padding-bottom: .6rem; }
       .council-print-compact .council-print-logo { width: 3rem; height: 3rem; }
       .council-print-compact .council-print-section { margin-top: 1rem !important; }
