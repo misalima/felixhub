@@ -142,6 +142,7 @@ export default function CouncilDashboardPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reopening, setReopening] = useState(false);
+  const [reopeningClasses, setReopeningClasses] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deletingImportId, setDeletingImportId] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -216,6 +217,44 @@ export default function CouncilDashboardPage() {
       setError(err instanceof Error ? err.message : "Falha ao reabrir o conselho.");
     } finally {
       setReopening(false);
+    }
+  }
+
+  async function reopenAllClasses() {
+    if (reopeningClasses) return;
+    setReopeningClasses(true);
+    setError("");
+    try {
+      const result = await councilFetch<{ reopenedCount: number; classIds: string[] }>(
+        `/api/class-councils/${councilId}/classes/reopen-all`,
+        { method: "POST", body: "{}" },
+      );
+      const reopenedSet = new Set(result.classIds);
+      queryClient.setQueryData<Overview>(classCouncilQueryKeys.overview(councilId), (current) => current ? {
+        ...current,
+        classes: current.classes.map((item) => reopenedSet.has(item.id) || item.status === "completed"
+          ? { ...item, status: "in_progress" }
+          : item),
+      } : current);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: classCouncilQueryKeys.council(councilId) }),
+        queryClient.invalidateQueries({ queryKey: classCouncilQueryKeys.list() }),
+      ]);
+      if (result.reopenedCount > 0) {
+        toast.success(
+          result.reopenedCount === 1
+            ? "1 turma reaberta para edição."
+            : `${result.reopenedCount} turmas reabertas para edição.`,
+        );
+      } else {
+        toast.info("Nenhuma turma concluída para reabrir.");
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Falha ao reabrir as turmas.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setReopeningClasses(false);
     }
   }
 
@@ -655,7 +694,7 @@ export default function CouncilDashboardPage() {
       </section>
     )}
 
-    <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]"><section className="rounded-2xl border bg-white p-5 dark:bg-card"><div className="mb-4 flex items-center justify-between"><h2 className="font-semibold">Turmas</h2><span className="text-sm text-muted-foreground">{completed}/{data.classes.length} concluídas</span></div>{data.classes.length === 0 ? <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">Importe o relatório para criar as turmas.</div> : <div className="space-y-2">{data.classes.map((item) => <div key={item.id} className="group flex items-center gap-2 rounded-xl border p-2 transition hover:border-primary/50 hover:bg-muted/20"><Link href={`/hub/conselhos/${councilId}/turmas/${item.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-4 rounded-lg p-2"><div className="min-w-0"><strong>{item.display_name}</strong><span className="ml-2 text-sm text-muted-foreground">{item.official_code}</span>{isFinalTerm && item.finalSummary ? <p className="mt-1 text-sm text-muted-foreground">{item.finalSummary.approved} aprov. · {item.grade_level !== 3 ? `${item.finalSummary.partialProgression} PP · ` : ""}{item.finalSummary.totalFailed} reprov.{item.finalSummary.failedUndefined > 0 ? ` (${item.finalSummary.failedDefined} def.)` : ""}{item.finalSummary.noResult > 0 ? ` · ${item.finalSummary.noResult} sem result.` : ""} · Fluxo <strong className="text-foreground">{item.finalSummary.flowRate === null ? "—" : `${item.finalSummary.flowRate.toLocaleString("pt-BR")}%`}</strong></p> : <p className="mt-1 text-sm text-muted-foreground">{item.studentCount ?? 0} estudantes · {item.atRiskCount ?? 0} em risco</p>}</div><Badge variant="secondary" className={classStatusBadgeClass(item.status)}>{classStatusLabel(item.status)}</Badge></Link>{council.status === "completed" && <Button variant="ghost" size="icon" asChild className="shrink-0 text-muted-foreground hover:text-foreground"><a href={`/api/class-councils/${councilId}/classes/${item.id}/pdf`} aria-label={`Baixar PDF da turma ${item.display_name}`} title={`Baixar PDF da turma ${item.display_name}`}><Download className="h-4 w-4" /></a></Button>}</div>)}</div>}</section><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">{isFinalTerm ? "Disciplinas com mais pendências anuais" : "Disciplinas com mais notas baixas"}</h2><div className="mt-4 space-y-4">{data.subjectRanking.length === 0 ? <p className="text-sm text-muted-foreground">Sem dados acadêmicos confirmados.</p> : data.subjectRanking.map((item) => <div key={item.name}><div className="mb-1 flex justify-between gap-3 text-sm"><span className="truncate">{item.name}</span><strong>{item.low} · {item.percentage}%</strong></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-amber-500" style={{ width: `${item.percentage}%` }} /></div></div>)}</div></section></div>
+    <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]"><section className="rounded-2xl border bg-white p-5 dark:bg-card"><div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Turmas</h2><div className="flex items-center gap-3"><span className="text-sm text-muted-foreground">{completed}/{data.classes.length} concluídas</span>{council.status !== "completed" && completed > 0 && <AlertDialog><AlertDialogTrigger asChild><Button variant="outline" size="sm" disabled={reopeningClasses}><RotateCcw className={`h-3.5 w-3.5 ${reopeningClasses ? "animate-spin" : ""}`} />{reopeningClasses ? "Reabrindo..." : "Reabrir todas"}</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Reabrir todas as turmas concluídas?</AlertDialogTitle><AlertDialogDescription>{completed === 1 ? "1 turma concluída voltará" : `As ${completed} turmas concluídas voltarão`} para &ldquo;Em andamento&rdquo;, permitindo editar deliberações e ajustes novamente. Todos os registros salvos serão preservados.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={reopeningClasses}>Cancelar</AlertDialogCancel><AlertDialogAction disabled={reopeningClasses} onClick={() => void reopenAllClasses()}>{reopeningClasses ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}{reopeningClasses ? "Reabrindo" : "Confirmar reabertura"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}</div></div>{data.classes.length === 0 ? <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">Importe o relatório para criar as turmas.</div> : <div className="space-y-2">{data.classes.map((item) => <div key={item.id} className="group flex items-center gap-2 rounded-xl border p-2 transition hover:border-primary/50 hover:bg-muted/20"><Link href={`/hub/conselhos/${councilId}/turmas/${item.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-4 rounded-lg p-2"><div className="min-w-0"><strong>{item.display_name}</strong><span className="ml-2 text-sm text-muted-foreground">{item.official_code}</span>{isFinalTerm && item.finalSummary ? <p className="mt-1 text-sm text-muted-foreground">{item.finalSummary.approved} aprov. · {item.grade_level !== 3 ? `${item.finalSummary.partialProgression} PP · ` : ""}{item.finalSummary.totalFailed} reprov.{item.finalSummary.failedUndefined > 0 ? ` (${item.finalSummary.failedDefined} def.)` : ""}{item.finalSummary.noResult > 0 ? ` · ${item.finalSummary.noResult} sem result.` : ""} · Fluxo <strong className="text-foreground">{item.finalSummary.flowRate === null ? "—" : `${item.finalSummary.flowRate.toLocaleString("pt-BR")}%`}</strong></p> : <p className="mt-1 text-sm text-muted-foreground">{item.studentCount ?? 0} estudantes · {item.atRiskCount ?? 0} em risco</p>}</div><Badge variant="secondary" className={classStatusBadgeClass(item.status)}>{classStatusLabel(item.status)}</Badge></Link>{council.status === "completed" && <Button variant="ghost" size="icon" asChild className="shrink-0 text-muted-foreground hover:text-foreground"><a href={`/api/class-councils/${councilId}/classes/${item.id}/pdf`} aria-label={`Baixar PDF da turma ${item.display_name}`} title={`Baixar PDF da turma ${item.display_name}`}><Download className="h-4 w-4" /></a></Button>}</div>)}</div>}</section><section className="rounded-2xl border bg-white p-5 dark:bg-card"><h2 className="font-semibold">{isFinalTerm ? "Disciplinas com mais pendências anuais" : "Disciplinas com mais notas baixas"}</h2><div className="mt-4 space-y-4">{data.subjectRanking.length === 0 ? <p className="text-sm text-muted-foreground">Sem dados acadêmicos confirmados.</p> : data.subjectRanking.map((item) => <div key={item.name}><div className="mb-1 flex justify-between gap-3 text-sm"><span className="truncate">{item.name}</span><strong>{item.low} · {item.percentage}%</strong></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-amber-500" style={{ width: `${item.percentage}%` }} /></div></div>)}</div></section></div>
 
     {data.imports.length > 0 && <section className="mt-6 rounded-2xl border bg-white p-5 dark:bg-card">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Versões do relatório</h2><p className="mt-1 text-sm text-muted-foreground">Cada arquivo permanece armazenado de forma privada para conferência e auditoria.</p></div>{council.status !== "completed" && council.current_import_id && <Button variant="outline" size="sm" asChild><Link href={`/hub/conselhos/${councilId}/importar`}><RefreshCw className="h-4 w-4" />Importar nova versão</Link></Button>}</div>

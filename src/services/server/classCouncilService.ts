@@ -1354,6 +1354,45 @@ export async function reopenClass(councilId: string, classId: string, actorId: s
   return { id: classId, status: "in_progress" as const };
 }
 
+export async function reopenAllClasses(councilId: string, actorId: string) {
+  const { data: council, error: councilError } = await supabaseAdmin
+    .from("class_councils")
+    .select("id, status")
+    .eq("id", councilId)
+    .is("archived_at", null)
+    .maybeSingle();
+  assertNoError(councilError);
+  if (!council) throw new CouncilDomainError("Conselho não encontrado.", 404, "not_found");
+  if (council.status === "completed") {
+    throw new CouncilDomainError("Reabra o conselho antes de reabrir as turmas.", 409, "invalid_transition");
+  }
+
+  const { data: reopenedClasses, error: updateError } = await supabaseAdmin
+    .from("class_council_classes")
+    .update({ status: "in_progress", updated_by: actorId })
+    .eq("council_id", councilId)
+    .eq("status", "completed")
+    .select("id");
+  assertNoError(updateError);
+
+  const classIds = (reopenedClasses ?? []).map((item) => item.id);
+  if (classIds.length > 0) {
+    const { error: auditError } = await supabaseAdmin.from("class_council_audit_log").insert(
+      classIds.map((classId) => ({
+        council_id: councilId,
+        council_class_id: classId,
+        actor_id: actorId,
+        event_type: "class_reopened",
+        entity_type: "class",
+        entity_id: classId,
+      })),
+    );
+    assertNoError(auditError);
+  }
+
+  return { reopenedCount: classIds.length, classIds };
+}
+
 export async function completeCouncil(councilId: string, actorId: string) {
   const { data: council, error: councilError } = await supabaseAdmin.from("class_councils").select("current_import_id").eq("id", councilId).is("archived_at", null).maybeSingle();
   assertNoError(councilError);
