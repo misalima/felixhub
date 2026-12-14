@@ -1343,6 +1343,81 @@ export async function completeClass(councilId: string, classId: string, actorId:
   return data;
 }
 
+export async function completeInProgressClasses(councilId: string, actorId: string) {
+  const { data: council, error: councilError } = await supabaseAdmin
+    .from("class_councils")
+    .select("id, status")
+    .eq("id", councilId)
+    .is("archived_at", null)
+    .maybeSingle();
+  assertNoError(councilError);
+  if (!council) throw new CouncilDomainError("Conselho não encontrado.", 404, "not_found");
+  if (council.status === "completed") {
+    throw new CouncilDomainError("O conselho já está concluído.", 409, "invalid_transition");
+  }
+
+  const { data: inProgressClasses, error: classesError } = await supabaseAdmin
+    .from("class_council_classes")
+    .select("id, display_name")
+    .eq("council_id", councilId)
+    .eq("status", "in_progress")
+    .order("display_name");
+  assertNoError(classesError);
+
+  if (!inProgressClasses || inProgressClasses.length === 0) {
+    return { completedCount: 0, classIds: [] as string[], skippedWithoutParticipants: [] as Array<{ id: string; displayName: string }> };
+  }
+
+  const candidateIds = inProgressClasses.map((item) => item.id);
+  const { data: participants, error: participantsError } = await supabaseAdmin
+    .from("class_council_participants")
+    .select("council_class_id")
+    .in("council_class_id", candidateIds);
+  assertNoError(participantsError);
+
+  const classesWithParticipants = new Set((participants ?? []).map((item) => item.council_class_id));
+  const eligibleIds = inProgressClasses
+    .filter((item) => classesWithParticipants.has(item.id))
+    .map((item) => item.id);
+  const skippedWithoutParticipants = inProgressClasses
+    .filter((item) => !classesWithParticipants.has(item.id))
+    .map((item) => ({ id: item.id, displayName: item.display_name }));
+
+  if (eligibleIds.length === 0) {
+    throw new CouncilDomainError(
+      "Nenhuma turma em andamento possui participantes registrados. Adicione pelo menos um participante antes de concluir.",
+      409,
+      "participant_required",
+    );
+  }
+
+  const { data: completedClasses, error: updateError } = await supabaseAdmin
+    .from("class_council_classes")
+    .update({ status: "completed", completed_by: actorId, updated_by: actorId })
+    .eq("council_id", councilId)
+    .eq("status", "in_progress")
+    .in("id", eligibleIds)
+    .select("id");
+  assertNoError(updateError);
+
+  const classIds = (completedClasses ?? []).map((item) => item.id);
+  if (classIds.length > 0) {
+    const { error: auditError } = await supabaseAdmin.from("class_council_audit_log").insert(
+      classIds.map((classId) => ({
+        council_id: councilId,
+        council_class_id: classId,
+        actor_id: actorId,
+        event_type: "class_completed",
+        entity_type: "class",
+        entity_id: classId,
+      })),
+    );
+    assertNoError(auditError);
+  }
+
+  return { completedCount: classIds.length, classIds, skippedWithoutParticipants };
+}
+
 export async function reopenClass(councilId: string, classId: string, actorId: string) {
   const { data: reopened, error } = await supabaseAdmin.rpc("reopen_class_council_class", {
     p_council_id: councilId,
