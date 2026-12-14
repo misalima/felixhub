@@ -600,14 +600,34 @@ export function buildPublicFinalDisclosureRows(
     name: string;
     evaluation: FinalStudentEvaluation;
   }>,
-  options: { includeDropouts?: boolean } = {},
+  options: { includeDropouts?: boolean; omitDirectFailures?: boolean } = {},
 ): PublicDisclosureRow[] {
   const includeDropouts = options.includeDropouts ?? true;
+  const omitDirectFailures = options.omitDirectFailures ?? false;
   const rows: PublicDisclosureRow[] = [];
 
   for (const student of students) {
     const { evaluation } = student;
     if (evaluation.status === "transferred" || evaluation.status === "approved") {
+      continue;
+    }
+
+    const hasFinalExams = evaluation.finalExamSubjects.length > 0;
+
+    if (omitDirectFailures) {
+      if (evaluation.status === "dropout" && !includeDropouts) continue;
+      if (!hasFinalExams) continue;
+      const isAttendanceWarning = evaluation.status === "failed_attendance";
+      rows.push({
+        enrollmentId: student.enrollmentId,
+        studentName: student.name,
+        subjects: evaluation.subjects,
+        finalExamSubjects: evaluation.finalExamSubjects,
+        failedSubjects: [],
+        situation: "final_exam",
+        situationLabel: isAttendanceWarning ? "Recuperação Final*" : "Recuperação Final",
+        attendanceWarning: isAttendanceWarning,
+      });
       continue;
     }
 
@@ -620,13 +640,11 @@ export function buildPublicFinalDisclosureRows(
         finalExamSubjects: evaluation.finalExamSubjects,
         failedSubjects: evaluation.failedSubjects,
         situation: "dropout",
-        situationLabel: "Reprovado (Desistente)",
+        situationLabel: "Reprovado",
         attendanceWarning: false,
       });
       continue;
     }
-
-    const hasFinalExams = evaluation.finalExamSubjects.length > 0;
 
     if (evaluation.status === "partial_progression") {
       if (!hasFinalExams) continue;

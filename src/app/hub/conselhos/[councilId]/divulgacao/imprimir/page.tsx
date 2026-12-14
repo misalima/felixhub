@@ -26,6 +26,7 @@ export default function CouncilPublicDisclosurePrintPage() {
   const [showSituation, setShowSituation] = useState(true);
   const [pageBreakByClass, setPageBreakByClass] = useState(true);
   const [includeDropouts, setIncludeDropouts] = useState(true);
+  const [omitDirectFailures, setOmitDirectFailures] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -72,12 +73,12 @@ export default function CouncilPublicDisclosurePrintPage() {
         classId: councilClass.id,
         className: councilClass.display_name,
         officialCode: councilClass.official_code,
-        rows: buildPublicFinalDisclosureRows(evaluated, { includeDropouts }),
+        rows: buildPublicFinalDisclosureRows(evaluated, { includeDropouts, omitDirectFailures }),
       };
     });
 
     return { sections: builtSections, missingGradesCount: pendingGradeStudents };
-  }, [data, includeDropouts, selectedClassIds]);
+  }, [data, includeDropouts, omitDirectFailures, selectedClassIds]);
 
   if (error) {
     return (
@@ -124,7 +125,7 @@ export default function CouncilPublicDisclosurePrintPage() {
         : `${selectedClasses.length} turmas`;
   const documentTitle = [
     classTitlePart,
-    "Recuperação Final e Reprovados",
+    omitDirectFailures ? "Recuperação Final" : "Recuperação Final e Reprovados",
     String(data.council.school_year),
   ].filter(Boolean).join(" - ");
 
@@ -169,6 +170,10 @@ export default function CouncilPublicDisclosurePrintPage() {
           <Checkbox checked={includeDropouts} onCheckedChange={(value) => setIncludeDropouts(value === true)} />
           Incluir desistentes
         </label>
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+          <Checkbox checked={omitDirectFailures} onCheckedChange={(value) => setOmitDirectFailures(value === true)} />
+          Omitir reprovações diretas (apenas finais)
+        </label>
       </div>
       {missingGradesCount > 0 && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">
@@ -197,6 +202,7 @@ export default function CouncilPublicDisclosurePrintPage() {
         layout={layout}
         showRequiredGrade={showRequiredGrade}
         showSituation={showSituation}
+        omitDirectFailures={omitDirectFailures}
         pageBreakByClass={pageBreakByClass}
       />
     </CouncilPrintShell>

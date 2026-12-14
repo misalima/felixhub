@@ -956,11 +956,13 @@ function DisclosureClassTable({
   showClassHeading,
   showRequiredGrade,
   showSituation,
+  omitDirectFailures,
 }: {
   section: PublicDisclosureClassSection;
   showClassHeading: boolean;
   showRequiredGrade: boolean;
   showSituation: boolean;
+  omitDirectFailures: boolean;
 }) {
   return (
     <section className={showClassHeading ? "council-print-section mt-6" : "mt-4"}>
@@ -975,7 +977,9 @@ function DisclosureClassTable({
 
       {section.rows.length === 0 ? (
         <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs italic text-slate-600">
-          Nenhum estudante em recuperação final ou reprovado nesta turma.
+          {omitDirectFailures
+            ? "Nenhum estudante em recuperação final nesta turma."
+            : "Nenhum estudante em recuperação final ou reprovado nesta turma."}
         </p>
       ) : (
         <table className="w-full border-collapse text-xs">
@@ -983,12 +987,14 @@ function DisclosureClassTable({
             <tr className="border-b-2 border-slate-300 bg-slate-50 text-left align-middle text-[11px] uppercase tracking-wide text-slate-700">
               <th className="w-[30%] px-2.5 py-2">Estudante</th>
               <th className="px-2.5 py-2">Recuperação Final</th>
-              <th className="w-[24%] px-2.5 py-2 leading-tight">
-                <span className="block">Reprovado direto</span>
-                <span className="block text-[9px] font-normal normal-case tracking-normal text-slate-500">
-                  nota insuficiente para final
-                </span>
-              </th>
+              {!omitDirectFailures && (
+                <th className="w-[24%] px-2.5 py-2 leading-tight">
+                  <span className="block">Reprovado direto</span>
+                  <span className="block text-[9px] font-normal normal-case tracking-normal text-slate-500">
+                    nota insuficiente para final
+                  </span>
+                </th>
+              )}
               {showSituation && <th className="w-[18%] px-2.5 py-2 text-right">Situação</th>}
             </tr>
           </thead>
@@ -1017,22 +1023,24 @@ function DisclosureClassTable({
                     <span className="text-slate-400">—</span>
                   )}
                 </td>
-                <td className="px-2.5 py-2">
-                  {row.failedSubjects.length > 0 ? (
-                    <div className="flex flex-wrap gap-1">
-                      {row.failedSubjects.map((subject) => (
-                        <span
-                          key={subject.subjectId}
-                          className="inline-flex items-center rounded border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-rose-900"
-                        >
-                          {shortSubjectName(subject.subjectName)}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-slate-400">—</span>
-                  )}
-                </td>
+                {!omitDirectFailures && (
+                  <td className="px-2.5 py-2">
+                    {row.failedSubjects.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {row.failedSubjects.map((subject) => (
+                          <span
+                            key={subject.subjectId}
+                            className="inline-flex items-center rounded border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-rose-900"
+                          >
+                            {shortSubjectName(subject.subjectName)}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
+                )}
                 {showSituation && (
                   <td className="px-2.5 py-2 text-right">
                     <span
@@ -1059,11 +1067,13 @@ function DisclosureClassMatrixTable({
   showClassHeading,
   showRequiredGrade,
   showSituation,
+  omitDirectFailures,
 }: {
   section: PublicDisclosureClassSection;
   showClassHeading: boolean;
   showRequiredGrade: boolean;
   showSituation: boolean;
+  omitDirectFailures: boolean;
 }) {
   const subjectMap = new Map<string, { subjectId: string; subjectName: string; abbreviation: string }>();
   for (const row of section.rows) {
@@ -1094,8 +1104,55 @@ function DisclosureClassMatrixTable({
 
       {section.rows.length === 0 ? (
         <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs italic text-slate-600">
-          Nenhum estudante em recuperação final ou reprovado nesta turma.
+          {omitDirectFailures
+            ? "Nenhum estudante em recuperação final nesta turma."
+            : "Nenhum estudante em recuperação final ou reprovado nesta turma."}
         </p>
+      ) : omitDirectFailures ? (
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="border-b-2 border-slate-300 bg-slate-50 text-left align-middle text-[11px] uppercase tracking-wide text-slate-700">
+              <th className="w-[30%] border-r border-slate-200 px-2.5 py-2">Estudante</th>
+              <th className="px-2.5 py-2">Disciplinas</th>
+              {showSituation && (
+                <th className="w-[150px] border-l border-slate-200 px-2.5 py-2 text-right">Situação</th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {section.rows.map((row) => (
+              <tr key={row.enrollmentId} className="print-avoid-break border-b border-slate-200 align-middle last:border-slate-300">
+                <td className="border-r border-slate-200 px-2.5 py-2 font-medium text-slate-950">
+                  {row.studentName}
+                </td>
+                <td className="px-2.5 py-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {row.finalExamSubjects.map((subject) => (
+                      <span
+                        key={subject.subjectId}
+                        className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-950"
+                      >
+                        <span>{shortSubjectName(subject.subjectName)}</span>
+                        {showRequiredGrade && subject.requiredFinalExamGrade !== null && (
+                          <strong className="tabular-nums">({formatNum(subject.requiredFinalExamGrade, 1)})</strong>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                {showSituation && (
+                  <td className="border-l border-slate-200 px-2.5 py-2 text-right">
+                    <span
+                      className={`inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold ${disclosureSituationBadgeClass(row.situation)}`}
+                    >
+                      {row.situationLabel}
+                    </span>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       ) : (
         <>
           <div className="overflow-x-auto print:overflow-visible">
@@ -1193,8 +1250,13 @@ function DisclosureClassMatrixTable({
           {columns.length > 0 && (
             <div className="mt-2.5 space-y-1 text-[9.5px] leading-snug text-slate-600">
               <p>
-                <strong className="text-slate-800">Legenda:</strong> Aprov. = Aprovado · Final = Recuperação Final · Repr. = Reprovado direto (nota insuficiente para final){hasPendingCells ? " · Pend. = Nota pendente" : ""}
+                <strong className="text-slate-800">Legenda:</strong> Aprov. = Aprovado · Final = Recuperação Final · Repr. = Reprovado direto (nota insuficiente para final){hasPendingCells ? " · Pend. = Nota pendente (ainda não atualizada pelo professor)" : ""}
               </p>
+              {hasPendingCells && (
+                <p className="text-slate-700">
+                  <strong className="text-slate-900">Atenção (Pend.):</strong> Indica que o professor ainda não atualizou a nota desta disciplina no sistema. Para confirmar se precisará fazer a recuperação final ou não, o estudante deve entrar em contato com o professor.
+                </p>
+              )}
               <p>
                 <strong className="text-slate-800">Disciplinas:</strong>{" "}
                 {columns.map((col) => `${col.abbreviation}: ${shortSubjectName(col.subjectName)}`).join(" · ")}
@@ -1214,6 +1276,7 @@ export function PublicFinalDisclosurePrintDocument({
   layout = "summary",
   showRequiredGrade,
   showSituation,
+  omitDirectFailures = false,
   pageBreakByClass,
 }: {
   schoolYear: number;
@@ -1222,11 +1285,24 @@ export function PublicFinalDisclosurePrintDocument({
   layout?: PublicDisclosureLayout;
   showRequiredGrade: boolean;
   showSituation: boolean;
+  omitDirectFailures?: boolean;
   pageBreakByClass: boolean;
 }) {
-  const footerNote = showRequiredGrade
-    ? "Estudantes não listados nesta relação não possuem provas de recuperação final pendentes. Os valores entre parênteses indicam a nota mínima necessária na prova final."
-    : "Estudantes não listados nesta relação não possuem provas de recuperação final pendentes.";
+  const baseTitle = omitDirectFailures ? "Recuperação Final" : "Recuperação Final e Reprovados";
+  const footerNote = (
+    <>
+      Estudantes não listados nesta relação não possuem provas de recuperação final pendentes.
+      {omitDirectFailures && (
+        <>
+          {" "}Atenção: esta relação exibe apenas as provas de recuperação final.{" "}
+          <strong className="text-slate-900">O fato de uma disciplina não estar listada não significa que o estudante foi aprovado nela</strong>, podendo haver reprovação direta ou nota pendente.
+        </>
+      )}
+      {showRequiredGrade && (
+        <> Os valores entre parênteses indicam a nota mínima necessária na prova final.</>
+      )}
+    </>
+  );
   const attendanceFootnote = "* Estudante sujeito à reprovação por frequência. Procurar a direção da escola para orientação e justificativa das faltas.";
 
   const TableComponent = layout === "matrix" ? DisclosureClassMatrixTable : DisclosureClassTable;
@@ -1235,7 +1311,7 @@ export function PublicFinalDisclosurePrintDocument({
     return (
       <>
         <PrintHeader
-          title="Recuperação Final e Reprovados"
+          title={baseTitle}
           subtitle={`Ano letivo ${schoolYear} · Conselho Final (${formatDate(meetingDate)})`}
         />
         <p className="mt-6 text-sm italic text-slate-500">Nenhuma turma selecionada para divulgação.</p>
@@ -1251,7 +1327,7 @@ export function PublicFinalDisclosurePrintDocument({
           return (
             <div key={section.classId} className={index > 0 ? "print-break-before mt-10 print:mt-0" : ""}>
               <PrintHeader
-                title={`Recuperação Final e Reprovados — Turma ${section.className}`}
+                title={`${baseTitle} — Turma ${section.className}`}
                 subtitle={`Ano letivo ${schoolYear} · 4º bimestre · ${formatDate(meetingDate)}`}
               />
               <TableComponent
@@ -1259,6 +1335,7 @@ export function PublicFinalDisclosurePrintDocument({
                 showClassHeading={false}
                 showRequiredGrade={showRequiredGrade}
                 showSituation={showSituation}
+                omitDirectFailures={omitDirectFailures}
               />
               <div className="mt-5 space-y-1 border-t border-slate-300 pt-2 text-[10px] leading-relaxed text-slate-600">
                 {hasAttendanceWarning && <p className="font-medium text-slate-700">{attendanceFootnote}</p>}
@@ -1276,7 +1353,7 @@ export function PublicFinalDisclosurePrintDocument({
   return (
     <>
       <PrintHeader
-        title="Recuperação Final e Reprovados"
+        title={baseTitle}
         subtitle={`Ano letivo ${schoolYear} · 4º bimestre · ${formatDate(meetingDate)}`}
       />
       {sections.map((section) => (
@@ -1286,6 +1363,7 @@ export function PublicFinalDisclosurePrintDocument({
           showClassHeading={true}
           showRequiredGrade={showRequiredGrade}
           showSituation={showSituation}
+          omitDirectFailures={omitDirectFailures}
         />
       ))}
       <div className="mt-6 space-y-1 border-t border-slate-300 pt-2 text-[10px] leading-relaxed text-slate-600">

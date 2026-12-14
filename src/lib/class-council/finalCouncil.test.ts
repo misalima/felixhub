@@ -524,7 +524,7 @@ describe("avaliação final do estudante no 4º bimestre", () => {
     expect(rows.find((row) => row.studentName === "Eva")?.situationLabel).toBe("Reprovado");
     expect(rows.find((row) => row.studentName === "Fábio")?.situationLabel).toBe("Recuperação Final");
     expect(rows.find((row) => row.studentName === "Fábio")?.attendanceWarning).toBe(false);
-    expect(rows.find((row) => row.studentName === "Gabi")?.situationLabel).toBe("Reprovado (Desistente)");
+    expect(rows.find((row) => row.studentName === "Gabi")?.situationLabel).toBe("Reprovado");
 
     const rowsWithoutDropouts = buildPublicFinalDisclosureRows(
       [{ enrollmentId: "7", name: "Gabi", evaluation: dropout }],
@@ -887,6 +887,28 @@ describe("avaliação final do estudante no 4º bimestre", () => {
       ["Bruno", "failed_grade", "Reprovado", false],
       ["Carla", "final_exam", "Recuperação Final*", true],
       ["Daniel", "failed_grade", "Reprovado", false],
+    ]);
+
+    // Quando omitDirectFailures está ativo, mantém apenas estudantes com provas finais e omite reprovações diretas
+    const onlyDirectFail = evaluateFinalStudent(
+      makeStudent({
+        gradeLevel: 3,
+        results: subjectResults("mat", "MATEMÁTICA", [2, 2, 2, 2]),
+      }),
+    );
+    const finalsOnlyRows = buildPublicFinalDisclosureRows(
+      [
+        { enrollmentId: "e1", name: "Alice", evaluation: thirdItineraryOnly },
+        { enrollmentId: "e2", name: "Bruno", evaluation: thirdRegularFailed },
+        { enrollmentId: "e3", name: "Carla", evaluation: thirdAttendanceItineraryOnly },
+        { enrollmentId: "e5", name: "Eva", evaluation: onlyDirectFail },
+      ],
+      { omitDirectFailures: true },
+    );
+    expect(finalsOnlyRows.map((r) => [r.studentName, r.situation, r.situationLabel, r.failedSubjects.length, r.finalExamSubjects.length])).toEqual([
+      ["Alice", "final_exam", "Recuperação Final", 0, 1],
+      ["Bruno", "final_exam", "Recuperação Final", 0, 1],
+      ["Carla", "final_exam", "Recuperação Final*", 0, 1],
     ]);
   });
 });

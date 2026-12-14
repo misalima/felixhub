@@ -23,6 +23,7 @@ export default function ClassPublicDisclosurePrintPage() {
   const [showRequiredGrade, setShowRequiredGrade] = useState(true);
   const [showSituation, setShowSituation] = useState(true);
   const [includeDropouts, setIncludeDropouts] = useState(true);
+  const [omitDirectFailures, setOmitDirectFailures] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -69,11 +70,11 @@ export default function ClassPublicDisclosurePrintPage() {
         classId: data.class.id,
         className: data.class.display_name,
         officialCode: data.class.official_code,
-        rows: buildPublicFinalDisclosureRows(evaluated, { includeDropouts }),
+        rows: buildPublicFinalDisclosureRows(evaluated, { includeDropouts, omitDirectFailures }),
       },
       missingGradesCount: evaluated.filter((item) => item.evaluation.status === "no_result").length,
     };
-  }, [data, includeDropouts]);
+  }, [data, includeDropouts, omitDirectFailures]);
 
   if (error) {
     return (
@@ -108,7 +109,7 @@ export default function ClassPublicDisclosurePrintPage() {
     );
   }
 
-  const documentTitle = `Turma ${data.class.display_name} - Recuperação Final e Reprovados - ${data.council.school_year}`;
+  const documentTitle = `Turma ${data.class.display_name} - ${omitDirectFailures ? "Recuperação Final" : "Recuperação Final e Reprovados"} - ${data.council.school_year}`;
 
   const toolbarExtra = (
     <div className="space-y-2">
@@ -136,6 +137,10 @@ export default function ClassPublicDisclosurePrintPage() {
         <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
           <Checkbox checked={includeDropouts} onCheckedChange={(value) => setIncludeDropouts(value === true)} />
           Incluir desistentes
+        </label>
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+          <Checkbox checked={omitDirectFailures} onCheckedChange={(value) => setOmitDirectFailures(value === true)} />
+          Omitir reprovações diretas (apenas finais)
         </label>
       </div>
       {missingGradesCount > 0 && (
@@ -165,6 +170,7 @@ export default function ClassPublicDisclosurePrintPage() {
         layout={layout}
         showRequiredGrade={showRequiredGrade}
         showSituation={showSituation}
+        omitDirectFailures={omitDirectFailures}
         pageBreakByClass={false}
       />
     </CouncilPrintShell>
