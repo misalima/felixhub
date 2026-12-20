@@ -42,6 +42,15 @@ describe("GET /api/reports/student-records", () => {
     expect(mocks.getStudentProfiles).toHaveBeenCalledWith([firstStudent, secondStudent]);
   });
 
+  it("encaminha as seções selecionadas e mantém as omitidas ativas por padrão", async () => {
+    const response = await GET(new NextRequest(`http://localhost/api/reports/student-records?students=${firstStudent}&history=0&occurrences=0`));
+
+    expect(response.status).toBe(200);
+    expect(mocks.getStudentProfiles).toHaveBeenCalledExactlyOnceWith([firstStudent], {
+      history: false, interventions: true, occurrences: false,
+    });
+  });
+
   it("não consulta prontuários quando o acesso é rejeitado", async () => {
     mocks.requireStaff.mockRejectedValue(new Error("unauthorized"));
     await GET(new NextRequest(`http://localhost/api/reports/student-records?class=${classId}`));

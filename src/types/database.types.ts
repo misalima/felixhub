@@ -990,6 +990,12 @@ export type Database = {
           },
         ]
       }
+      dashboard_overview_revisions: {
+        Row: { transaction_id: number; revision: number }
+        Insert: { transaction_id: number; revision?: number }
+        Update: { transaction_id?: number; revision?: number }
+        Relationships: []
+      }
       exam_questions: {
         Row: {
           exam_id: string
@@ -1541,6 +1547,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      complete_class_council_class: {
+        Args: { p_actor_id: string; p_class_id: string; p_council_id: string }
+        Returns: { id: string; status: string; completed_at: string }[]
+      }
       create_collective_school_occurrence: {
         Args: {
           p_actor_id: string
@@ -1555,6 +1565,25 @@ export type Database = {
       }
       is_active_staff: { Args: never; Returns: boolean }
       is_admin: { Args: never; Returns: boolean }
+      list_intervention_page: {
+        Args: {
+          p_year?: number | null
+          p_latest?: boolean
+          p_status?: string
+          p_class_keys?: string[]
+          p_target_type?: string
+          p_responsible?: string
+          p_overdue_only?: boolean
+          p_search?: string
+          p_cursor?: number
+          p_limit?: number
+          p_all?: boolean
+          p_metadata_only?: boolean
+          p_include_metadata?: boolean
+          p_student_ids?: string[] | null
+        }
+        Returns: Json
+      }
       list_school_occurrence_years: {
         Args: never
         Returns: { school_year: number }[]
@@ -1571,6 +1600,17 @@ export type Database = {
           student_id: string
         }[]
       }
+      normalize_intervention_text: { Args: { value: string }; Returns: string }
+      read_council_academic_inputs: {
+        Args: { p_council_id: string; p_import_id: string }
+        Returns: Json
+      }
+      read_dashboard_inputs: {
+        Args: { p_council_id: string; p_students_only?: boolean; p_search?: string }
+        Returns: Json
+      }
+      read_dashboard_overview_context: { Args: never; Returns: Json }
+      read_missing_grades_report: { Args: { p_year: number; p_term: number }; Returns: Json }
       set_student_current_situation: {
         Args: {
           p_actor_id: string

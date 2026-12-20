@@ -7,7 +7,7 @@ export type DashboardStudentFilterInput = {
   search?: string;
 };
 
-function normalize(value: string) {
+export function normalizeDashboardSearch(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
 }
 
@@ -26,6 +26,6 @@ export function filterDashboardStudents(students: DashboardStudent[], query: Das
   else if (query.metric === "pendingInterventions") filtered = filtered.filter((student) => student.pendingInterventions > 0);
   else if (query.metric === "flow") filtered = filtered.filter((student) => student.projectedFlowStatus === "projected_retained" || student.projectedFlowStatus === "abandonment");
 
-  const search = normalize(query.search ?? "");
-  return search ? filtered.filter((student) => normalize(`${student.name} ${student.enrollmentNumber} ${student.className}`).includes(search)) : filtered;
+  const search = normalizeDashboardSearch(query.search ?? "");
+  return search ? filtered.filter((student) => normalizeDashboardSearch(`${student.name} ${student.enrollmentNumber} ${student.className}`).includes(search)) : filtered;
 }

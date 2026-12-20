@@ -102,6 +102,7 @@ export function InterventionWorkspace({ readOnly = false, initialFilters, backHr
       if (overdueOnly) params.set("overdue", "1");
       if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
       if (readOnly) params.set("all", "1");
+      if (pageParam > 0) params.set("metadata", "0");
       return councilFetch<InterventionReportData>(`/api/interventions?${params}`);
     },
     initialPageParam: 0,

@@ -19,73 +19,9 @@ import { councilFetch } from "@/lib/class-council/client";
 import { classStatusBadgeClass, classStatusLabel, subjectAbbreviation } from "@/lib/class-council/presentation";
 import { STUDENT_OCCURRENCE_LABELS } from "@/lib/students/occurrences";
 import { STUDENT_SITUATION_LABELS } from "@/lib/students/situations";
-import type { AttendanceSituation, FinalCouncilSummary, FinalStudentEvaluation, StudentAlerts } from "@/types/class-council";
+import type { CouncilPageData } from "@/services/server/classCouncilService";
+import type { AttendanceSituation } from "@/types/class-council";
 import type { StudentOccurrenceSummary } from "@/types/student-occurrence";
-
-type StudentDetail = {
-  studentId: string;
-  enrollmentId: string;
-  name: string;
-  enrollmentNumber: string;
-  classId: string;
-  className: string;
-  gradeLevel?: 1 | 2 | 3 | null;
-  attendanceRate: number | null;
-  attendanceSituation: AttendanceSituation;
-  nextYearNotes?: string | null;
-  finalEvaluation?: FinalStudentEvaluation | null;
-  alerts: StudentAlerts;
-  occurrences: StudentOccurrenceSummary;
-};
-
-type InterventionDetail = {
-  id: string;
-  status: string;
-  description: string;
-  responsible_name: string | null;
-  due_date: string | null;
-  target_type: string;
-  className: string;
-  studentName: string | null;
-  studentProblems: string[];
-};
-
-type Overview = {
-  council: {
-    id: string;
-    school_year: number;
-    term: number;
-    meeting_date: string;
-    status: string;
-    current_import_id: string | null;
-    consider_formative_itineraries?: boolean;
-    flow_target_rate?: number | null;
-  };
-  classes: Array<{
-    id: string;
-    official_code: string;
-    display_name: string;
-    grade_level?: 1 | 2 | 3 | null;
-    status: string;
-    studentCount?: number;
-    atRiskCount?: number;
-    finalSummary?: FinalCouncilSummary | null;
-    class_strengths: string | null;
-    general_difficulties: string | null;
-    behavior_and_coexistence: string | null;
-    learning_aspects: string | null;
-    collective_strategies: string | null;
-    final_summary?: string | null;
-    next_year_observations?: string | null;
-    participants: Array<{ name: string; role_or_subject: string | null }>;
-  }>;
-  imports: Array<{ id: string; version: number; status: string; original_file_name: string; file_size_bytes: number; created_at: string; confirmed_at: string | null }>;
-  metrics: { students: number; monitoring: number; atRisk: number; retentionRisk: number; completionRisk: number; lowAttendance: number; worsened: number; pendingInterventions: number };
-  finalSummary?: FinalCouncilSummary | null;
-  studentDetails: StudentDetail[];
-  interventionDetails: InterventionDetail[];
-  subjectRanking: Array<{ name: string; low: number; numeric: number; percentage: number }>;
-};
 
 type MetricKey =
   | "students"
@@ -138,7 +74,7 @@ export default function CouncilDashboardPage() {
   const { councilId } = useParams<{ councilId: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { data, error: queryError, isPending } = useClassCouncil<Overview>(councilId);
+  const { data, error: queryError, isPending } = useClassCouncil(councilId);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reopening, setReopening] = useState(false);
@@ -231,7 +167,7 @@ export default function CouncilDashboardPage() {
         { method: "POST", body: "{}" },
       );
       const reopenedSet = new Set(result.classIds);
-      queryClient.setQueryData<Overview>(classCouncilQueryKeys.overview(councilId), (current) => current ? {
+      queryClient.setQueryData<CouncilPageData>(classCouncilQueryKeys.overview(councilId), (current) => current ? {
         ...current,
         classes: current.classes.map((item) => reopenedSet.has(item.id) || item.status === "completed"
           ? { ...item, status: "in_progress" }
@@ -270,7 +206,7 @@ export default function CouncilDashboardPage() {
         skippedWithoutParticipants: Array<{ id: string; displayName: string }>;
       }>(`/api/class-councils/${councilId}/classes/complete-in-progress`, { method: "POST", body: "{}" });
       const completedSet = new Set(result.classIds);
-      queryClient.setQueryData<Overview>(classCouncilQueryKeys.overview(councilId), (current) => current ? {
+      queryClient.setQueryData<CouncilPageData>(classCouncilQueryKeys.overview(councilId), (current) => current ? {
         ...current,
         classes: current.classes.map((item) => completedSet.has(item.id)
           ? { ...item, status: "completed" }
@@ -308,7 +244,7 @@ export default function CouncilDashboardPage() {
     setError("");
     try {
       await councilFetch(`/api/class-councils/${councilId}/imports/${importId}`, { method: "DELETE" });
-      queryClient.setQueryData<Overview>(classCouncilQueryKeys.council(councilId), (current) => current ? {
+      queryClient.setQueryData<CouncilPageData>(classCouncilQueryKeys.overview(councilId), (current) => current ? {
         ...current,
         imports: current.imports.filter((item) => item.id !== importId),
       } : current);
@@ -339,7 +275,7 @@ export default function CouncilDashboardPage() {
 
   const normalizedSearch = detailSearch.trim().toLocaleLowerCase("pt-BR");
   const detailedStudents = useMemo(() => {
-    if (!data || activeMetric === "pendingInterventions") return [];
+    if (!data || !activeMetric || activeMetric === "pendingInterventions") return [];
     const selected = data.studentDetails.filter((student) => {
       if (activeMetric === "atRisk") return student.alerts.atRisk;
       if (activeMetric === "monitoring") return student.alerts.academicStatus === "monitoring";

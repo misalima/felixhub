@@ -8,7 +8,7 @@ import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { CouncilPrintShell } from "@/components/class-council/CouncilPrintDocuments";
 import { SCHOOL_LOCATION, SCHOOL_NAME } from "@/constants/main/school";
 import { councilFetch } from "@/lib/class-council/client";
-import type { DashboardMissingGradeDetail, PedagogicalDashboardOverviewData } from "@/types/dashboard";
+import type { DashboardMissingGradeDetail, MissingGradesReportData } from "@/types/dashboard";
 
 function Loading() {
   return <main className="grid min-h-[60vh] place-items-center"><p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" />Conferindo as notas pendentes...</p></main>;
@@ -19,16 +19,16 @@ function sourceDate(value: string | null | undefined) {
   return new Date(value).toLocaleString("pt-BR");
 }
 
-function MissingGradesDocument({ data }: { data: PedagogicalDashboardOverviewData }) {
+function MissingGradesDocument({ data }: { data: MissingGradesReportData }) {
   const selected = data.selected!;
   const terms = Array.from({ length: selected.term }, (_, index) => index + 1);
-  const groups = useMemo(() => [...data.quality.missingGradeDetails.reduce((map, item) => {
+  const groups = useMemo(() => [...data.details.reduce((map, item) => {
     const group = map.get(item.classId) ?? { classId: item.classId, className: item.className, classCode: item.classCode, items: [] as DashboardMissingGradeDetail[] };
     group.items.push(item);
     map.set(item.classId, group);
     return map;
-  }, new Map<string, { classId: string; className: string; classCode: string; items: DashboardMissingGradeDetail[] }>()).values()], [data.quality.missingGradeDetails]);
-  const affectedSubjects = new Set(data.quality.missingGradeDetails.map((item) => item.subjectName)).size;
+  }, new Map<string, { classId: string; className: string; classCode: string; items: DashboardMissingGradeDetail[] }>()).values()], [data.details]);
+  const affectedSubjects = new Set(data.details.map((item) => item.subjectName)).size;
 
   return <>
     <header className="council-print-header mb-5 flex items-center gap-4 border-b-2 border-slate-900 pb-3">
@@ -37,7 +37,7 @@ function MissingGradesDocument({ data }: { data: PedagogicalDashboardOverviewDat
     </header>
 
     <section className="grid grid-cols-3 gap-2">
-      <Summary value={data.metrics.missingGrades} label="notas pendentes" />
+      <Summary value={data.totalMissingGrades} label="notas pendentes" />
       <Summary value={groups.length} label="turmas afetadas" />
       <Summary value={affectedSubjects} label="disciplinas afetadas" />
     </section>
@@ -82,7 +82,7 @@ function MissingGradesReportContent() {
   const [compact, setCompact] = useState(false);
   const query = useQuery({
     queryKey: ["pedagogical-dashboard", "missing-grades-report", year, term],
-    queryFn: () => councilFetch<PedagogicalDashboardOverviewData>(`/api/dashboard/summary?year=${year}&term=${term}`),
+    queryFn: () => councilFetch<MissingGradesReportData>(`/api/reports/missing-grades?year=${year}&term=${term}`),
     enabled: valid,
   });
 

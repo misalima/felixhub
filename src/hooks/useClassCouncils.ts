@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { CouncilFetchError, councilFetch } from "@/lib/class-council/client";
+import type { CouncilPageData } from "@/services/server/classCouncilService";
 
 const COUNCIL_CACHE_TIME = 30 * 60 * 1000;
 
@@ -27,10 +28,10 @@ export function useClassCouncils<T>() {
   });
 }
 
-export function useClassCouncil<T>(councilId: string) {
+export function useClassCouncil(councilId: string) {
   return useQuery({
     queryKey: classCouncilQueryKeys.overview(councilId),
-    queryFn: ({ signal }) => councilFetch<T>(`/api/class-councils/${councilId}`, { signal }),
+    queryFn: ({ signal }) => councilFetch<CouncilPageData>(`/api/class-councils/${councilId}?view=page`, { signal }),
     enabled: Boolean(councilId),
     gcTime: COUNCIL_CACHE_TIME,
     retry: shouldRetryCouncilQuery,
