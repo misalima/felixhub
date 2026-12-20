@@ -1602,6 +1602,7 @@ export type Database = {
         Returns: Json
       }
       read_dashboard_overview_context: { Args: never; Returns: Json }
+      read_missing_grades_report: { Args: { p_year: number; p_term: number }; Returns: Json }
       set_student_current_situation: {
         Args: {
           p_actor_id: string

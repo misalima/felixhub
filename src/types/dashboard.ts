@@ -69,6 +69,13 @@ export type DashboardMissingGradeDetail = {
   }>;
 };
 
+export type MissingGradesReportData = {
+  selected: DashboardPeriod | null;
+  source: { version: number; generatedAt: string | null } | null;
+  totalMissingGrades: number;
+  details: DashboardMissingGradeDetail[];
+};
+
 export type DashboardStudent = {
   studentId: string;
   enrollmentId: string;
