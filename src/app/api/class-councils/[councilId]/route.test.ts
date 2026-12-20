@@ -5,15 +5,66 @@ const mocks = vi.hoisted(() => ({
   requireCouncilStaff: vi.fn(),
   archiveCouncil: vi.fn(),
   getCouncilOverview: vi.fn(),
+  listCouncilClassOptions: vi.fn(),
 }));
 
-vi.mock("@/lib/class-council/auth", () => ({ requireCouncilStaff: mocks.requireCouncilStaff }));
+vi.mock("@/lib/class-council/auth", () => ({
+  requireCouncilStaff: mocks.requireCouncilStaff,
+  CouncilAuthError: class CouncilAuthError extends Error {
+    constructor(message: string, public readonly status: number) { super(message); }
+  },
+}));
 vi.mock("@/services/server/classCouncilService", () => ({
   archiveCouncil: mocks.archiveCouncil,
   getCouncilOverview: mocks.getCouncilOverview,
+  listCouncilClassOptions: mocks.listCouncilClassOptions,
 }));
 
-import { DELETE } from "./route";
+import { CouncilAuthError } from "@/lib/class-council/auth";
+import { DELETE, GET } from "./route";
+
+const councilId = "00000000-0000-4000-8000-000000000001";
+
+describe("GET /api/class-councils/:councilId", () => {
+  function get(query = "", id = councilId) {
+    return GET(new NextRequest(`http://localhost/api/class-councils/${id}${query}`), { params: Promise.resolve({ councilId: id }) });
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.requireCouncilStaff.mockResolvedValue({ user: { id: "actor-id" } });
+  });
+
+  it("consulta só as opções de turma, sem calcular o panorama", async () => {
+    const classes = [{ id: "turma-a", official_code: "1A", display_name: "1ª A" }];
+    mocks.listCouncilClassOptions.mockResolvedValue(classes);
+
+    const response = await get("?view=class-options");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ classes });
+    expect(mocks.listCouncilClassOptions).toHaveBeenCalledExactlyOnceWith(councilId);
+    expect(mocks.getCouncilOverview).not.toHaveBeenCalled();
+  });
+
+  it("preserva o panorama por padrão", async () => {
+    const overview = { council: { id: councilId }, metrics: { students: 25 } };
+    mocks.getCouncilOverview.mockResolvedValue(overview);
+
+    expect(await (await get()).json()).toEqual(overview);
+    expect(mocks.getCouncilOverview).toHaveBeenCalledExactlyOnceWith(councilId);
+    expect(mocks.listCouncilClassOptions).not.toHaveBeenCalled();
+  });
+
+  it("não consulta opções para uma sessão sem acesso ou com ID inválido", async () => {
+    mocks.requireCouncilStaff.mockRejectedValueOnce(new CouncilAuthError("Acesso restrito.", 403));
+
+    expect((await get("?view=class-options")).status).toBe(403);
+    expect((await get("?view=class-options", "invalido")).status).toBe(400);
+    expect(mocks.listCouncilClassOptions).not.toHaveBeenCalled();
+    expect(mocks.getCouncilOverview).not.toHaveBeenCalled();
+  });
+});
 
 describe("DELETE /api/class-councils/:councilId", () => {
   beforeEach(() => {
@@ -23,7 +74,6 @@ describe("DELETE /api/class-councils/:councilId", () => {
   });
 
   it("executa o guard antes de arquivar e usa o usuário autenticado como autor", async () => {
-    const councilId = "00000000-0000-4000-8000-000000000001";
     const response = await DELETE(new NextRequest(`http://localhost/api/class-councils/${councilId}`, { method: "DELETE" }), { params: Promise.resolve({ councilId }) });
 
     expect(response.status).toBe(200);

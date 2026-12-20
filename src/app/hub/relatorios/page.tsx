@@ -11,8 +11,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { CouncilPrintOverviewData } from "@/components/class-council/CouncilPrintDocuments";
 import { councilFetch } from "@/lib/class-council/client";
+import type { CouncilClassOption } from "@/types/class-council";
 import type { InterventionReportData } from "@/types/intervention";
 import type { StudentDirectoryData } from "@/types/student-directory";
 
@@ -76,11 +76,12 @@ export default function ReportsPage() {
   const registeredCouncilCount = councilsQuery.data?.length ?? 0;
   const councilId = selectedCouncilId(councils, preferredCouncilId);
   const classCouncilId = selectedCouncilId(councils, preferredClassCouncilId);
+  const classImportId = councils.find((council) => council.id === classCouncilId)?.current_import_id;
   const missingGradesCouncilId = selectedCouncilId(councils, preferredMissingGradesCouncilId);
   const classCouncilQuery = useQuery({
-    queryKey: ["class-council", classCouncilId, "report-catalog"],
-    queryFn: ({ signal }) => councilFetch<CouncilPrintOverviewData>(`/api/class-councils/${classCouncilId}`, { signal }),
-    enabled: openReport === "class" && Boolean(classCouncilId),
+    queryKey: ["class-council", classCouncilId, "class-options", classImportId],
+    queryFn: ({ signal }) => councilFetch<{ classes: CouncilClassOption[] }>(`/api/class-councils/${classCouncilId}?view=class-options`, { signal }),
+    enabled: openReport === "class" && Boolean(classImportId),
     staleTime: CATALOG_STALE_TIME,
   });
   const classes = classCouncilQuery.data?.classes ?? [];

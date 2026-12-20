@@ -2,13 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireCouncilStaff } from "@/lib/class-council/auth";
 import { councilApiError } from "@/lib/class-council/api";
 import { parseUuid } from "@/lib/class-council/validation";
-import { archiveCouncil, getCouncilOverview, updateCouncilSettings } from "@/services/server/classCouncilService";
+import { archiveCouncil, getCouncilOverview, listCouncilClassOptions, updateCouncilSettings } from "@/services/server/classCouncilService";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ councilId: string }> }) {
   try {
     await requireCouncilStaff(req);
     const { councilId } = await params;
-    return NextResponse.json(await getCouncilOverview(parseUuid(councilId, "Conselho")));
+    const id = parseUuid(councilId, "Conselho");
+    if (req.nextUrl.searchParams.get("view") === "class-options") {
+      return NextResponse.json({ classes: await listCouncilClassOptions(id) });
+    }
+    return NextResponse.json(await getCouncilOverview(id));
   } catch (error) {
     return councilApiError(error);
   }

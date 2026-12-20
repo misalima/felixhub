@@ -17,7 +17,7 @@ import { CouncilDomainError, optionalText } from "@/lib/class-council/validation
 import { assertClassCanComplete, assertCouncilCanComplete, assertCouncilCanReopen, findNextOpenClass } from "@/lib/class-council/stateRules";
 import { downloadImportFile } from "@/services/server/classCouncilImportService";
 import { listStudentOccurrenceSummaries } from "@/services/server/studentOccurrenceService";
-import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, FinalCouncilSummary, FinalResultOverride, FinalStudentEvaluation, InterventionStatus } from "@/types/class-council";
+import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, CouncilClassOption, FinalCouncilSummary, FinalResultOverride, FinalStudentEvaluation, InterventionStatus } from "@/types/class-council";
 import type { Database, Json } from "@/types/database.types";
 import type { StudentOccurrenceSummary } from "@/types/student-occurrence";
 
@@ -269,6 +269,29 @@ export async function updateCouncilSettings(
     consider_formative_itineraries: data.consider_formative_itineraries,
     flow_target_rate: data.flow_target_rate === null ? null : Number(data.flow_target_rate),
   };
+}
+
+export async function listCouncilClassOptions(councilId: string): Promise<CouncilClassOption[]> {
+  const { data: council, error: councilError } = await supabaseAdmin
+    .from("class_councils")
+    .select("current_import_id")
+    .eq("id", councilId)
+    .is("archived_at", null)
+    .maybeSingle();
+  assertNoError(councilError);
+  if (!council) throw new CouncilDomainError("Conselho não encontrado.", 404, "not_found");
+  if (!council.current_import_id) return [];
+
+  // Match the overview: a class is available if any enrollment has a snapshot in the current import.
+  const { data, error } = await supabaseAdmin
+    .from("class_council_classes")
+    .select("id, official_code, display_name, class_council_enrollments!inner(id, class_council_student_snapshots!inner())")
+    .eq("council_id", councilId)
+    .eq("class_council_enrollments.class_council_student_snapshots.import_id", council.current_import_id)
+    .limit(1, { referencedTable: "class_council_enrollments" })
+    .order("display_name");
+  assertNoError(error);
+  return (data ?? []).map(({ id, official_code, display_name }) => ({ id, official_code, display_name }));
 }
 
 export async function getCouncilOverview(councilId: string) {
