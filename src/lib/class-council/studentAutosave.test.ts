@@ -12,6 +12,7 @@ const initial: StudentDraft = {
   nextYearNotes: "",
   gradeAdjustmentSubjectIds: ["math"],
   allowFinalExamSubjectIds: ["history"],
+  failedSubjectIds: [],
 };
 
 function deferredWrite() {

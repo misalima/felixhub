@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/tooltip";
 import { councilFetch } from "@/lib/class-council/client";
 import { BEHAVIOR_LABELS } from "@/lib/class-council/constants";
+import { closingStatusLabel, closingSubjectSituationLabel } from "@/lib/class-council/closingCouncil";
 import { finalStatusLabel } from "@/lib/class-council/finalCouncil";
 import { subjectAbbreviation } from "@/lib/class-council/presentation";
 import {
@@ -307,7 +308,7 @@ export default function StudentProfilePage() {
                     Situação mais recente
                   </p>
                   <h2 className="mt-2 text-xl font-black">
-                    {latest.council.term}º bimestre de{" "}
+                    {latest.council.councilKind === "final" ? "Conselho final" : `${latest.council.term}º bimestre`} de{" "}
                     {latest.council.schoolYear}
                   </h2>
                   <p className="mt-1 text-sm text-muted-foreground">
@@ -357,11 +358,11 @@ export default function StudentProfilePage() {
                     >
                       <summary className="flex cursor-pointer list-none items-center gap-4 p-5">
                         <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-slate-100 font-black dark:bg-slate-800">
-                          {item.council.term}º
+                          {item.council.councilKind === "final" ? "Final" : `${item.council.term}º`}
                         </div>
                         <div className="min-w-0 flex-1">
                           <strong className="block truncate">
-                            {item.council.schoolYear} · {item.class.name}
+                            {item.council.schoolYear} · {item.class.name}{item.council.councilKind === "final" ? " · Conselho final" : ""}
                           </strong>
                           <p className="mt-0.5 text-sm text-muted-foreground">
                             {academicLabels[item.alerts.academicStatus]} ·
@@ -1164,6 +1165,46 @@ function SummaryCard({
 }
 
 function StatusOverview({ item }: { item: StudentCouncilHistoryItem }) {
+  if (item.closingEvaluation) {
+    const closing = item.closingEvaluation;
+    return (
+      <div className="mt-6 grid gap-3 md:grid-cols-3">
+        <StatusItem
+          icon={GraduationCap}
+          label="Resultado do conselho final"
+          value={closingStatusLabel(closing.status, closing.gradeLevel)}
+          detail={`${closing.reasonLabel ?? "Resultado conforme as disciplinas"}${closing.isManualOverride ? " · Definido manualmente" : ""}`}
+        />
+        <StatusItem
+          icon={Clock3}
+          label="Frequência e vínculo no conselho"
+          value={STUDENT_SITUATION_LABELS[item.enrollment.attendanceSituation]}
+          detail={
+            item.snapshot.attendanceRate === null
+              ? "Frequência numérica não informada."
+              : `${item.snapshot.attendanceRate.toLocaleString("pt-BR")}% de frequência no relatório${item.snapshot.enrollmentStatus ? ` · ${item.snapshot.enrollmentStatus}` : ""}.`
+          }
+        />
+        <StatusItem
+          icon={CheckCircle2}
+          label="Pendências e decisões"
+          value={
+            closing.pendingExamSubjects.length > 0
+              ? `${closing.pendingExamSubjects.length} ${closing.pendingExamSubjects.length === 1 ? "prova pendente" : "provas pendentes"}`
+              : closing.failedSubjects.length > 0
+                ? `${closing.failedSubjects.length} ${closing.failedSubjects.length === 1 ? "disciplina reprovada" : "disciplinas reprovadas"}`
+                : "Sem pendências"
+          }
+          detail={
+            closing.approvedByDecisionSubjects.length > 0
+              ? `${closing.approvedByDecisionSubjects.length} ${closing.approvedByDecisionSubjects.length === 1 ? "disciplina aprovada" : "disciplinas aprovadas"} por decisão do conselho.`
+              : `${closing.failedSubjects.length} ${closing.failedSubjects.length === 1 ? "disciplina reprovada" : "disciplinas reprovadas"}.`
+          }
+        />
+      </div>
+    );
+  }
+
   if (item.council.term === 4 && item.finalEvaluation) {
     const finalEval = item.finalEvaluation;
     const statusText = `${finalStatusLabel(finalEval.status, finalEval.gradeLevel)}${finalEval.approvedWithAdjustment ? " (com ajuste)" : ""}`;
@@ -1395,6 +1436,40 @@ function SubjectTable({ item }: { item: StudentCouncilHistoryItem }) {
 }
 
 function CouncilRecords({ item }: { item: StudentCouncilHistoryItem }) {
+  if (item.closingEvaluation) {
+    const closing = item.closingEvaluation;
+    const subjects = closing.subjects.filter((subject) => subject.situation === "failed" || subject.situation === "pending_exam" || subject.decision === "approved");
+    return (
+      <aside>
+        <h3 className="font-extrabold">Fechamento do ano letivo</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Deliberações e encaminhamentos do conselho final.
+        </p>
+        <div className="mt-3 space-y-3">
+          <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 dark:border-sky-900 dark:bg-sky-950/25">
+            <strong className="text-sm text-sky-950 dark:text-sky-100">Observações para o próximo ano</strong>
+            <p className={`mt-2 whitespace-pre-wrap text-sm leading-5 ${item.enrollment.nextYearNotes ? "text-foreground" : "text-muted-foreground"}`}>
+              {item.enrollment.nextYearNotes || "Nenhuma observação registrada para o próximo ano."}
+            </p>
+          </div>
+          {subjects.length > 0 && (
+            <div className="rounded-2xl border p-4">
+              <strong className="text-sm">Disciplinas com pendência ou decisão</strong>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {subjects.map((subject) => (
+                  <li key={subject.subjectId} className="flex items-center justify-between gap-2">
+                    <span>{subject.subjectName}</span>
+                    <span className="text-xs text-muted-foreground">{closingSubjectSituationLabel(subject)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
   if (item.council.term === 4 && item.finalEvaluation) {
     const finalEval = item.finalEvaluation;
     return (

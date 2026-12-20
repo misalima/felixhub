@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { FinalStatusBadge, FlowTargetBar, ItineraryToggleControl } from "@/components/class-council/FinalCouncilWidgets";
 import { CouncilOverviewSkeleton } from "@/components/class-council/LoadingSkeletons";
+import { ClosingCouncilOverview } from "@/components/class-council/ClosingCouncilOverview";
 import { classCouncilQueryKeys, useClassCouncil } from "@/hooks/useClassCouncils";
 import { councilFetch } from "@/lib/class-council/client";
 import { classStatusBadgeClass, classStatusLabel, subjectAbbreviation } from "@/lib/class-council/presentation";
@@ -338,6 +339,7 @@ export default function CouncilDashboardPage() {
 
   if (isPending) return <CouncilOverviewSkeleton />;
   if (!data) return <main className="mx-auto max-w-5xl p-8"><p className="text-destructive">{queryError instanceof Error ? queryError.message : "Falha ao carregar o conselho."}</p></main>;
+  if (data.council.council_kind === "final") return <ClosingCouncilOverview data={data} councilId={councilId} />;
 
   const { council } = data;
   const isFinalTerm = council.term === 4;

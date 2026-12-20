@@ -1,6 +1,7 @@
 import { calculateStudentAlerts } from "@/lib/class-council/calculateAlerts";
 import { projectStudentFlow } from "@/lib/class-council/calculateFlow";
 import { resolveCouncilCriteria } from "@/lib/class-council/constants";
+import { evaluateClosingStudent } from "@/lib/class-council/closingCouncil";
 import { evaluateFinalStudent } from "@/lib/class-council/finalCouncil";
 import { collectSupabasePages } from "@/lib/class-council/pagination";
 import { CouncilDomainError } from "@/lib/class-council/validation";
@@ -89,7 +90,7 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
     }),
     collectSupabasePages(async (from, to) => {
       const { data, error } = await supabaseAdmin.from("class_council_enrollments")
-        .select("id, student_id, discussed, activities_status, attendance_situation, pedagogical_observation, positive_notes, final_result_override, next_year_notes, councilClass:class_council_classes!inner(id, display_name, official_code, grade_level, shift, council:class_councils!inner(id, school_year, term, meeting_date, status, current_import_id, criteria, consider_formative_itineraries))")
+        .select("id, student_id, discussed, activities_status, attendance_situation, pedagogical_observation, positive_notes, final_result_override, next_year_notes, councilClass:class_council_classes!inner(id, display_name, official_code, grade_level, shift, council:class_councils!inner(id, school_year, term, meeting_date, status, current_import_id, criteria, consider_formative_itineraries, council_kind))")
         .in("student_id", uniqueIds)
         .is("councilClass.council.archived_at", null)
         .not("councilClass.council.current_import_id", "is", null)
@@ -150,7 +151,7 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
       return (data ?? []).map(({ enrollment_id, id, category, description }) => ({ enrollment_id, detail: { id, category: category as BehaviorCategory, description } }));
     }),
     sections.history ? collectBatchedPages(batchesOf(activeCandidates.filter(({ council }) => council.term === 4).map(({ enrollment }) => enrollment.id), 100), async (ids, from, to) => {
-      const { data, error } = await supabaseAdmin.from("class_council_grade_adjustments").select("enrollment_id, subject_id, adjustment_type")
+      const { data, error } = await supabaseAdmin.from("class_council_grade_adjustments").select("enrollment_id, subject_id, adjustment_type, inherited_from_fourth_term")
         .in("enrollment_id", ids).order("id").range(from, to);
       assertNoError(error);
       return data ?? [];
@@ -158,7 +159,16 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
   ]);
   const adjustmentsByEnrollment = new Map<string, string[]>();
   const allowFinalByEnrollment = new Map<string, string[]>();
+  const failedByEnrollment = new Map<string, string[]>();
+  const inheritedByEnrollment = new Map<string, string[]>();
   for (const item of adjustments) {
+    if (item.inherited_from_fourth_term) {
+      inheritedByEnrollment.set(item.enrollment_id, [...(inheritedByEnrollment.get(item.enrollment_id) ?? []), item.subject_id]);
+    }
+    if (item.adjustment_type === "fail") {
+      failedByEnrollment.set(item.enrollment_id, [...(failedByEnrollment.get(item.enrollment_id) ?? []), item.subject_id]);
+      continue;
+    }
     const target = item.adjustment_type === "allow_final_exam" ? allowFinalByEnrollment : adjustmentsByEnrollment;
     const current = target.get(item.enrollment_id) ?? [];
     current.push(item.subject_id);
@@ -205,14 +215,31 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
     const studentInterventions = interventionsByStudent.get(student.id) ?? [];
     const occurrences = occurrenceMap?.get(student.id) ?? [];
     const studentCandidates = candidatesByStudent.get(student.id) ?? [];
-    studentCandidates.sort((a, b) => b.council.school_year - a.council.school_year || b.council.term - a.council.term || b.council.meeting_date.localeCompare(a.council.meeting_date));
+    studentCandidates.sort((a, b) => b.council.school_year - a.council.school_year || b.council.term - a.council.term || Number(b.council.council_kind === "final") - Number(a.council.council_kind === "final") || b.council.meeting_date.localeCompare(a.council.meeting_date));
     const history: StudentCouncilHistoryItem[] = (sections.history ? studentCandidates : []).map(({ enrollment, councilClass, council, importId, snapshot }) => {
       const gradeLevel: 1 | 2 | 3 | null = councilClass.grade_level === 1 || councilClass.grade_level === 2 || councilClass.grade_level === 3 ? councilClass.grade_level : null;
       const attendanceRate = numberOrNull(snapshot.attendance_rate);
       const results = (resultsByEnrollmentImport.get(`${enrollment.id}:${importId}`) ?? []).filter((item) => item.term <= council.term).map((item) => ({ subjectId: item.subject_id, subjectName: subjectMap.get(item.subject_id)?.display_name ?? "Disciplina", teacherName: subjectMap.get(item.subject_id)?.teacher_name ?? null, term: item.term, grade: numberOrNull(item.grade), gradeMarker: item.grade_marker, absences: item.absences })).sort((a, b) => a.subjectName.localeCompare(b.subjectName, "pt-BR") || a.term - b.term);
       const criteria = resolveCouncilCriteria(council.criteria);
       const alerts = calculateStudentAlerts({ name: snapshot.imported_name || student.canonical_name, attendanceRate, gradeLevel, results: results.map((item) => ({ term: item.term, grade: item.grade, gradeMarker: item.gradeMarker, subjectId: item.subjectId, subjectName: item.subjectName })) }, council.term, criteria);
-      const finalEvaluation = council.term === 4
+      const closingEvaluation = council.council_kind === "final"
+        ? evaluateClosingStudent({
+            gradeLevel,
+            attendanceRate,
+            enrollmentStatus: snapshot.enrollment_status,
+            attendanceSituation: student.current_situation as AttendanceSituation,
+            finalResultOverride: enrollment.final_result_override as FinalResultOverride | null,
+            manualAdjustmentSubjectIds: adjustmentsByEnrollment.get(enrollment.id) ?? [],
+            manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
+            failedSubjectIds: failedByEnrollment.get(enrollment.id) ?? [],
+            inheritedAdjustmentSubjectIds: inheritedByEnrollment.get(enrollment.id) ?? [],
+            results: results.map((item) => ({ term: item.term, grade: item.grade, gradeMarker: item.gradeMarker, subjectId: item.subjectId, subjectName: item.subjectName })),
+          }, {
+            considerFormativeItineraries: council.consider_formative_itineraries,
+            criteria,
+          })
+        : null;
+      const finalEvaluation = council.term === 4 && !closingEvaluation
         ? evaluateFinalStudent({
             gradeLevel,
             attendanceRate,
@@ -227,7 +254,22 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
             criteria,
           })
         : null;
-      const projection = finalEvaluation
+      const projection = closingEvaluation
+        ? {
+            id: enrollment.id,
+            status: closingEvaluation.status === "transferred"
+              ? ("excluded_movement" as const)
+              : closingEvaluation.status === "dropout"
+                ? ("abandonment" as const)
+                : closingEvaluation.countsAsFlowApproved
+                  ? ("projected_approved" as const)
+                  : ("projected_retained" as const),
+            projectedFailedSubjects: closingEvaluation.status === "transferred" || closingEvaluation.status === "dropout"
+              ? null
+              : closingEvaluation.failedSubjects.length + closingEvaluation.pendingExamSubjects.length,
+            projectedConclusion: gradeLevel === 3 ? closingEvaluation.status === "approved" : null,
+          }
+        : finalEvaluation
         ? {
             id: enrollment.id,
             status: finalEvaluation.status === "transferred"
@@ -248,7 +290,7 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
           }
         : projectStudentFlow({ id: enrollment.id, gradeLevel, enrollmentStatus: snapshot.enrollment_status, attendanceSituation: enrollment.attendance_situation as AttendanceSituation, attendanceRate, alerts }, { partialProgressionLimit: criteria.partialProgressionLimit, attendanceRetentionThreshold: criteria.attendanceRetentionThreshold });
       return {
-        council: { id: council.id, schoolYear: council.school_year, term: council.term, meetingDate: council.meeting_date, status: council.status },
+        council: { id: council.id, schoolYear: council.school_year, term: council.term, meetingDate: council.meeting_date, status: council.status, councilKind: council.council_kind === "final" ? "final" : "bimester" },
         class: { id: councilClass.id, name: councilClass.display_name, officialCode: councilClass.official_code, gradeLevel, shift: councilClass.shift },
         enrollment: {
           id: enrollment.id,
@@ -264,6 +306,7 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
         alerts,
         projection,
         finalEvaluation,
+        closingEvaluation,
         results,
         behaviors: (behaviorsByEnrollment.get(enrollment.id) ?? []).flatMap(({ detail }) => detail ? [detail] : []),
         interventions: studentInterventions.filter((item) => item.origin?.councilId === council.id).map((item) => ({ id: item.id, description: item.description, responsibleName: item.responsibleName, dueDate: item.dueDate, status: item.status, outcome: item.outcome, cancellationReason: item.cancellationReason })),

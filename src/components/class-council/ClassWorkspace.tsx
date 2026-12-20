@@ -112,6 +112,7 @@ function initialDrafts(students: Student[]) {
     nextYearNotes: student.nextYearNotes ?? "",
     gradeAdjustmentSubjectIds: [...(student.gradeAdjustmentSubjectIds ?? [])],
     allowFinalExamSubjectIds: [...(student.allowFinalExamSubjectIds ?? [])],
+    failedSubjectIds: [...(student.failedSubjectIds ?? [])],
   } satisfies StudentDraft]));
 }
 
@@ -876,7 +877,7 @@ function normalizeSubjectOption(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("pt-BR").replace(/\s+/g, " ");
 }
 
-function StartClassDialog({ open, onOpenChange, data, councilId, classId, reload }: { open: boolean; onOpenChange: (open: boolean) => void; data: ClassWorkspaceData; councilId: string; classId: string; reload: () => Promise<void> }) {
+export function StartClassDialog({ open, onOpenChange, data, councilId, classId, reload }: { open: boolean; onOpenChange: (open: boolean) => void; data: ClassWorkspaceData; councilId: string; classId: string; reload: () => Promise<void> }) {
   const [teachers, setTeachers] = useState<PresentTeacherDraft[]>([{ key: "first", name: "", subjectName: "" }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1104,7 +1105,7 @@ function ClassInterventions({ data, councilId, classId, setOperationPending, onI
   return <section className="mt-6 border-t pt-6"><h2 className="font-semibold">Intervenções coletivas</h2><div className="mt-4 space-y-2">{interventions.map((item) => { const saving = item.optimistic || pendingIds.has(item.id); return <div key={item.id} className={`grid gap-3 rounded-xl border p-3 transition-opacity sm:grid-cols-[1fr_180px] ${saving ? "opacity-70" : ""}`}><div><div className="flex items-start justify-between gap-3"><p className="text-sm">{item.description}</p>{saving && <span className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Salvando</span>}</div><p className="mt-1 text-sm text-muted-foreground">{item.responsible_name || "Sem responsável"}{item.due_date ? ` · prazo ${new Date(`${item.due_date}T12:00:00`).toLocaleDateString("pt-BR")}` : ""}</p></div><Select disabled={saving} value={item.status} onValueChange={(status) => void update(item.id, status as InterventionStatus)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="pending">Pendente</SelectItem><SelectItem value="in_progress">Em andamento</SelectItem><SelectItem value="completed">Concluída</SelectItem><SelectItem value="cancelled">Cancelada</SelectItem></SelectContent></Select></div>; })}</div>{!data.readOnly && <div className="mt-4 grid gap-2 sm:grid-cols-2"><Textarea className="sm:col-span-2" placeholder="Descrição da intervenção coletiva" value={description} onChange={(event) => setDescription(event.target.value)} /><Input placeholder="Responsável opcional" value={responsible} onChange={(event) => setResponsible(event.target.value)} /><Input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /><Button className="sm:col-span-2 sm:w-fit" disabled={creating || !description.trim()} onClick={create}><Plus className="h-4 w-4" />Adicionar intervenção coletiva</Button></div>}{error && <p className="mt-3 text-sm text-destructive">{error}</p>}</section>;
 }
 
-function ParticipantsEditor({ data, councilId, classId, reload, setOperationPending }: { data: ClassWorkspaceData; councilId: string; classId: string; reload: () => Promise<void>; setOperationPending: (operation: string, pending: boolean) => void }) {
+export function ParticipantsEditor({ data, councilId, classId, reload, setOperationPending }: { data: ClassWorkspaceData; councilId: string; classId: string; reload: () => Promise<void>; setOperationPending: (operation: string, pending: boolean) => void }) {
   const serverParticipants = useMemo(() => data.participants.map((item) => ({ name: item.name, roleOrSubject: item.role_or_subject ?? "" })), [data.participants]);
   const serverTeacherNames = useMemo(() => Object.fromEntries(data.subjects.map((subject) => [subject.id, subject.teacher_name ?? ""])), [data.subjects]);
   const [participants, setParticipants] = useState(serverParticipants);

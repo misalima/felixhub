@@ -1,5 +1,5 @@
 import type { ProjectedFlowStudent } from "@/lib/class-council/calculateFlow";
-import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, FinalResultOverride, FinalStudentEvaluation, InterventionStatus, StudentAlerts } from "@/types/class-council";
+import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, ClosingStudentEvaluation, FinalResultOverride, FinalStudentEvaluation, InterventionStatus, StudentAlerts } from "@/types/class-council";
 import type { StudentOccurrence } from "@/types/student-occurrence";
 import type { InterventionReportItem } from "@/types/intervention";
 
@@ -20,6 +20,7 @@ export type StudentCouncilHistoryItem = {
     term: number;
     meetingDate: string;
     status: string;
+    councilKind?: "bimester" | "final";
   };
   class: {
     id: string;
@@ -48,6 +49,7 @@ export type StudentCouncilHistoryItem = {
   alerts: StudentAlerts;
   projection: ProjectedFlowStudent;
   finalEvaluation?: FinalStudentEvaluation | null;
+  closingEvaluation?: ClosingStudentEvaluation | null;
   results: StudentCouncilResult[];
   behaviors: Array<{
     id: string;

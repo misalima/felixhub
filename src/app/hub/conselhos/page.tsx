@@ -13,6 +13,7 @@ type CouncilListItem = {
   id: string;
   school_year: number;
   term: number;
+  council_kind?: "bimester" | "final";
   offering: string;
   meeting_date: string;
   status: string;
@@ -96,7 +97,7 @@ export default function CouncilsPage() {
                 <span className="relative flex items-start justify-between gap-3">
                   <span>
                     <strong className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
-                      {item.school_year} · {item.term}º bimestre
+                      {item.school_year} · {item.council_kind === "final" ? "Conselho final" : `${item.term}º bimestre`}
                     </strong>
                     <span className="mt-1.5 flex items-center gap-1.5 text-sm font-medium text-slate-500 dark:text-slate-400">
                       <CalendarDays className="size-3.5" />
