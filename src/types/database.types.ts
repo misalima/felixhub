@@ -1591,6 +1591,10 @@ export type Database = {
         }[]
       }
       normalize_intervention_text: { Args: { value: string }; Returns: string }
+      read_dashboard_inputs: {
+        Args: { p_council_id: string; p_students_only?: boolean; p_search?: string }
+        Returns: Json
+      }
       set_student_current_situation: {
         Args: {
           p_actor_id: string

@@ -1,15 +1,14 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { filterActiveEnrollments } from "@/lib/class-council/activeImport";
 import { calculateStudentAlerts } from "@/lib/class-council/calculateAlerts";
 import { calculateProjectedFlow, type ProjectedFlowStudent, type ProjectedFlowStudentInput, type ProjectedFlowSummary } from "@/lib/class-council/calculateFlow";
 import { resolveCouncilCriteria } from "@/lib/class-council/constants";
 import { evaluateFinalStudent, summarizeFinalCouncil } from "@/lib/class-council/finalCouncil";
 import { isMissingGradeResult, isSpecialGradeResult } from "@/lib/class-council/gradeResults";
-import { filterDashboardStudents } from "@/lib/dashboard/studentFilters";
-import { SUPABASE_READ_PAGE_SIZE } from "@/lib/class-council/pagination";
+import { filterDashboardStudents, normalizeDashboardSearch } from "@/lib/dashboard/studentFilters";
 import { listStudentOccurrenceSummaries } from "@/services/server/studentOccurrenceService";
 import type { FinalResultOverride, FinalStudentEvaluation } from "@/types/class-council";
 import type { DashboardClassSummary, DashboardMatrixCell, DashboardMissingGradeDetail, DashboardPeriod, DashboardQualityItem, DashboardStudent, DashboardStudentFilter, DashboardStudentsPage, PedagogicalDashboardData, PedagogicalDashboardOverviewData } from "@/types/dashboard";
+import type { Tables } from "@/types/database.types";
 
 function assertNoError(error: { message: string } | null) {
   if (error) throw new Error(error.message);
@@ -17,6 +16,26 @@ function assertNoError(error: { message: string } | null) {
 
 export type DashboardFilters = { year?: number; term?: number };
 export type DashboardStudentQuery = { metric?: DashboardStudentFilter; gradeLevel?: 1 | 2 | 3; subjectIds?: string[]; search?: string; cursor?: number; limit?: number };
+
+type DashboardInputs = {
+  council: Pick<Tables<"class_councils">, "id" | "term" | "criteria" | "consider_formative_itineraries" | "flow_target_rate"> | null;
+  importRecord: Pick<Tables<"class_council_imports">, "id" | "version" | "source_generated_at" | "confirmed_at" | "warning_count"> | null;
+  classes: Array<Pick<Tables<"class_council_classes">, "id" | "official_code" | "display_name" | "grade_level" | "shift">>;
+  enrollments: Array<Pick<Tables<"class_council_enrollments">, "id" | "council_class_id" | "student_id" | "discussed" | "activities_status" | "final_result_override">
+  & Pick<Tables<"students">, "enrollment_number" | "current_situation">
+  & Pick<Tables<"class_council_student_snapshots">, "attendance_rate" | "enrollment_status"> & {
+    name: string;
+    has_observation: boolean;
+    has_positive_notes: boolean;
+  }>;
+  subjects: Array<Pick<Tables<"class_council_subjects">, "id" | "normalized_name" | "display_name">>;
+  interventionTotal: number;
+  interventionsByClass: Array<{ id: string; count: number }>;
+  interventionsByEnrollment: Array<{ id: string; count: number }>;
+  results: Array<[enrollmentId: string, subjectId: string, term: number, grade: number | null, gradeMarker: string | null, missingAbsences: boolean]>;
+  behaviorCounts: Array<{ enrollment_id: string; count: number }>;
+  gradeAdjustments: Array<Pick<Tables<"class_council_grade_adjustments">, "enrollment_id" | "subject_id" | "adjustment_type">>;
+};
 
 export async function listDashboardPeriods(): Promise<DashboardPeriod[]> {
   const { data, error } = await supabaseAdmin
@@ -28,67 +47,6 @@ export async function listDashboardPeriods(): Promise<DashboardPeriod[]> {
     .order("term", { ascending: false });
   assertNoError(error);
   return (data ?? []).map((item) => ({ councilId: item.id, year: item.school_year, term: item.term }));
-}
-
-async function readAllResults(importId: string, throughTerm: number) {
-  const countQuery = supabaseAdmin
-    .from("class_council_results")
-    .select("id", { count: "exact", head: true })
-    .eq("import_id", importId)
-    .lte("term", throughTerm);
-  const { count, error: countError } = await countQuery;
-  assertNoError(countError);
-
-  const pageStarts = Array.from({ length: Math.ceil((count ?? 0) / SUPABASE_READ_PAGE_SIZE) }, (_, index) => index * SUPABASE_READ_PAGE_SIZE);
-  const rows: Array<{ enrollment_id: string; subject_id: string; term: number; grade: number | null; grade_marker: string | null; absences: number | null }> = [];
-  const concurrency = 4;
-  for (let index = 0; index < pageStarts.length; index += concurrency) {
-    const pages = await Promise.all(pageStarts.slice(index, index + concurrency).map(async (from) => {
-      const { data, error } = await supabaseAdmin
-        .from("class_council_results")
-        .select("enrollment_id, subject_id, term, grade, grade_marker, absences")
-        .eq("import_id", importId)
-        .lte("term", throughTerm)
-        .order("id")
-        .range(from, from + SUPABASE_READ_PAGE_SIZE - 1);
-      assertNoError(error);
-      return (data ?? []).map((item) => ({ ...item, grade: item.grade === null ? null : Number(item.grade) }));
-    }));
-    rows.push(...pages.flat());
-  }
-  return rows;
-}
-
-async function readBehaviorEnrollmentIds(classIds: string[]) {
-  if (!classIds.length) return [];
-  const rows: Array<{ enrollment_id: string }> = [];
-  for (let from = 0; ; from += SUPABASE_READ_PAGE_SIZE) {
-    const { data, error } = await supabaseAdmin
-      .from("class_council_behaviors")
-      .select("id, enrollment_id, class_council_enrollments!inner(council_class_id)")
-      .in("class_council_enrollments.council_class_id", classIds)
-      .order("id")
-      .range(from, from + SUPABASE_READ_PAGE_SIZE - 1);
-    assertNoError(error);
-    rows.push(...(data ?? []).map((item) => ({ enrollment_id: item.enrollment_id })));
-    if (!data || data.length < SUPABASE_READ_PAGE_SIZE) break;
-  }
-  return rows;
-}
-
-async function readGradeAdjustments(enrollmentIds: string[]) {
-  if (!enrollmentIds.length) return [];
-  const batchSize = 60;
-  const batches = Array.from({ length: Math.ceil(enrollmentIds.length / batchSize) }, (_, index) => enrollmentIds.slice(index * batchSize, (index + 1) * batchSize));
-  const responses = await Promise.all(batches.map(async (batch) => {
-    const { data, error } = await supabaseAdmin
-      .from("class_council_grade_adjustments")
-      .select("enrollment_id, subject_id, adjustment_type")
-      .in("enrollment_id", batch);
-    assertNoError(error);
-    return data ?? [];
-  }));
-  return responses.flat();
 }
 
 function finalEvaluationToFlowStudent(id: string, evaluation: FinalStudentEvaluation): ProjectedFlowStudent {
@@ -165,7 +123,9 @@ function qualityItem(map: Map<string, DashboardQualityItem>, id: string, label: 
   return current;
 }
 
-export async function getPedagogicalDashboard(filters: DashboardFilters = {}): Promise<PedagogicalDashboardData> {
+function getPedagogicalDashboard(filters: DashboardFilters): Promise<PedagogicalDashboardData>;
+function getPedagogicalDashboard(filters: DashboardFilters, studentsOnly: true, search: string): Promise<Pick<PedagogicalDashboardData, "students">>;
+async function getPedagogicalDashboard(filters: DashboardFilters, studentsOnly = false, search = ""): Promise<PedagogicalDashboardData | Pick<PedagogicalDashboardData, "students">> {
   const periods = await listDashboardPeriods();
   const selected = periods.find((period) =>
     (filters.year === undefined || period.year === filters.year)
@@ -173,43 +133,19 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
   ) ?? null;
   if (!selected) return emptyDashboard(periods);
 
-  const { data: council, error: councilError } = await supabaseAdmin
-    .from("class_councils")
-    .select("id, school_year, term, criteria, current_import_id, consider_formative_itineraries, flow_target_rate")
-    .eq("id", selected.councilId)
-    .single();
-  assertNoError(councilError);
-  if (!council) return emptyDashboard(periods);
-  if (!council.current_import_id) return emptyDashboard(periods);
-
-  const { data: classes, error: classError } = await supabaseAdmin
-    .from("class_council_classes")
-    .select("id, official_code, display_name, grade_level, shift")
-    .eq("council_id", council.id)
-    .order("display_name");
-  assertNoError(classError);
-  const classIds = (classes ?? []).map((item) => item.id);
-  if (!classIds.length) return emptyDashboard(periods);
-
-  const [enrollmentResponse, snapshotResponse, subjectResponse, importResponse, interventionResponse, results] = await Promise.all([
-    supabaseAdmin.from("class_council_enrollments").select("id, council_class_id, student_id, discussed, activities_status, attendance_situation, pedagogical_observation, positive_notes, final_result_override, students(enrollment_number, canonical_name, current_situation)").in("council_class_id", classIds),
-    supabaseAdmin.from("class_council_student_snapshots").select("enrollment_id, imported_name, attendance_rate, enrollment_status").eq("import_id", council.current_import_id),
-    supabaseAdmin.from("class_council_subjects").select("id, council_class_id, normalized_name, display_name").in("council_class_id", classIds),
-    supabaseAdmin.from("class_council_imports").select("id, version, source_generated_at, confirmed_at, warning_count").eq("id", council.current_import_id).single(),
-    supabaseAdmin.from("class_council_interventions").select("id, source_type, origin_council_id, origin_class_id, origin_enrollment_id, target_student_id, target_class_official_code, target_school_year, status").in("status", ["pending", "in_progress"]).or(`origin_council_id.eq.${council.id},target_school_year.eq.${council.school_year}`),
-    readAllResults(council.current_import_id, council.term),
-  ]);
-  for (const response of [enrollmentResponse, snapshotResponse, subjectResponse, importResponse, interventionResponse]) assertNoError(response.error);
-
-  const activeEnrollments = filterActiveEnrollments(enrollmentResponse.data ?? [], snapshotResponse.data ?? []);
-  const activeEnrollmentIds = activeEnrollments.map((item) => item.id);
-  const [behaviorRows, gradeAdjustmentRows] = await Promise.all([
-    readBehaviorEnrollmentIds(classIds),
-    council.term === 4 ? readGradeAdjustments(activeEnrollmentIds) : Promise.resolve([]),
-  ]);
+  const { data, error } = await supabaseAdmin.rpc("read_dashboard_inputs", {
+    p_council_id: selected.councilId,
+    p_students_only: studentsOnly,
+    // Keep locale-specific case folding in JS for searches outside ASCII after
+    // stripping accents. Normal Portuguese searches can narrow the SQL reads.
+    p_search: /^[\x20-\x7e]*$/.test(search) ? search : "",
+  });
+  assertNoError(error);
+  const { council, importRecord, classes, enrollments: activeEnrollments, subjects, interventionTotal, interventionsByClass, interventionsByEnrollment, results, behaviorCounts, gradeAdjustments } = data as unknown as DashboardInputs;
+  if (!council || !importRecord || !classes.length) return emptyDashboard(periods);
   const adjustmentsByEnrollment = new Map<string, string[]>();
   const allowFinalByEnrollment = new Map<string, string[]>();
-  for (const row of gradeAdjustmentRows) {
+  for (const row of gradeAdjustments) {
     const target = row.adjustment_type === "allow_final_exam" ? allowFinalByEnrollment : adjustmentsByEnrollment;
     const list = target.get(row.enrollment_id) ?? [];
     list.push(row.subject_id);
@@ -217,100 +153,52 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
   }
 
   const criteria = resolveCouncilCriteria(council.criteria);
-  const classMap = new Map((classes ?? []).map((item) => [item.id, item]));
-  const subjectMap = new Map((subjectResponse.data ?? []).map((item) => [item.id, item]));
-  const snapshots = new Map((snapshotResponse.data ?? []).map((item) => [item.enrollment_id, item]));
-  const activeEnrollmentById = new Map(activeEnrollments.map((item) => [item.id, item]));
-  const activeEnrollmentsByClass = new Map<string, typeof activeEnrollments>();
-  for (const enrollment of activeEnrollments) {
-    const values = activeEnrollmentsByClass.get(enrollment.council_class_id) ?? [];
-    values.push(enrollment);
-    activeEnrollmentsByClass.set(enrollment.council_class_id, values);
+  const classMap = new Map(classes.map((item) => [item.id, item]));
+  const subjectMap = new Map(subjects.map((item) => [item.id, item]));
+  const resultsByEnrollment = new Map<string, Array<{ term: number; grade: number | null; gradeMarker: string | null; subjectId: string; subjectName: string }>>();
+  for (const [enrollmentId, subjectId, term, grade, gradeMarker] of results) {
+    const current = resultsByEnrollment.get(enrollmentId) ?? [];
+    current.push({ term, grade, gradeMarker, subjectId, subjectName: subjectMap.get(subjectId)?.display_name ?? "Disciplina" });
+    resultsByEnrollment.set(enrollmentId, current);
   }
-  const resultsByEnrollment = new Map<string, typeof results>();
-  for (const result of results) {
-    const current = resultsByEnrollment.get(result.enrollment_id) ?? [];
-    current.push(result);
-    resultsByEnrollment.set(result.enrollment_id, current);
-  }
-  const behaviorsByEnrollment = new Map<string, number>();
-  for (const behavior of behaviorRows) behaviorsByEnrollment.set(behavior.enrollment_id, (behaviorsByEnrollment.get(behavior.enrollment_id) ?? 0) + 1);
-  const pendingByEnrollment = new Map<string, number>();
-  const pendingByClass = new Map<string, number>();
-  const enrollmentIdByStudent = new Map(activeEnrollments.map((enrollment) => [enrollment.student_id, enrollment.id]));
-  const classIdByCode = new Map((classes ?? []).map((item) => [item.official_code, item.id]));
-  const relevantInterventions = (interventionResponse.data ?? []).filter((intervention) => intervention.origin_council_id === council.id || (intervention.target_school_year === council.school_year && ((intervention.target_student_id && enrollmentIdByStudent.has(intervention.target_student_id)) || (intervention.target_class_official_code && classIdByCode.has(intervention.target_class_official_code)))));
-  for (const intervention of relevantInterventions) {
-    const targetEnrollmentId = intervention.target_student_id ? enrollmentIdByStudent.get(intervention.target_student_id) : null;
-    const targetClassId = intervention.target_class_official_code ? classIdByCode.get(intervention.target_class_official_code) : null;
-    const classId = targetClassId ?? intervention.origin_class_id;
-    if (classId) pendingByClass.set(classId, (pendingByClass.get(classId) ?? 0) + 1);
-    const enrollmentId = targetEnrollmentId ?? intervention.origin_enrollment_id;
-    if (enrollmentId) pendingByEnrollment.set(enrollmentId, (pendingByEnrollment.get(enrollmentId) ?? 0) + 1);
-  }
+  const pendingByEnrollment = new Map(interventionsByEnrollment.map((item) => [item.id, item.count]));
 
+  const isFinalCouncil = council.term === 4;
+  const flowTargetRate = council.flow_target_rate === null ? null : Number(council.flow_target_rate);
+  const finalEvaluationByEnrollment = new Map<string, FinalStudentEvaluation>();
   const baseDashboardStudents = activeEnrollments.map((enrollment) => {
-    const snapshot = snapshots.get(enrollment.id);
+    const { name, enrollment_status: enrollmentStatus } = enrollment;
     const councilClass = classMap.get(enrollment.council_class_id)!;
-    const alertResults = (resultsByEnrollment.get(enrollment.id) ?? []).filter((result) => result.term <= council.term).map((result) => ({
-      term: result.term,
-      grade: result.grade,
-      gradeMarker: result.grade_marker,
-      subjectId: result.subject_id,
-      subjectName: subjectMap.get(result.subject_id)?.display_name ?? "Disciplina",
-    }));
+    const alertResults = resultsByEnrollment.get(enrollment.id) ?? [];
     const gradeLevel = councilClass.grade_level as 1 | 2 | 3 | null;
-    const attendanceRate = snapshot?.attendance_rate === null || snapshot?.attendance_rate === undefined ? null : Number(snapshot.attendance_rate);
-    const name = snapshot?.imported_name ?? enrollment.students.canonical_name;
+    const attendanceRate = enrollment.attendance_rate === null ? null : Number(enrollment.attendance_rate);
+    const attendanceSituation = enrollment.current_situation as DashboardStudent["attendanceSituation"];
+    if (isFinalCouncil) {
+      finalEvaluationByEnrollment.set(enrollment.id, evaluateFinalStudent({
+        gradeLevel, attendanceRate, enrollmentStatus, attendanceSituation,
+        finalResultOverride: enrollment.final_result_override as FinalResultOverride | null,
+        manualAdjustmentSubjectIds: adjustmentsByEnrollment.get(enrollment.id) ?? [],
+        manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
+        results: alertResults,
+      }, { considerFormativeItineraries: council.consider_formative_itineraries, criteria }));
+    }
     return {
       studentId: enrollment.student_id,
       enrollmentId: enrollment.id,
       name,
-      enrollmentNumber: enrollment.students.enrollment_number,
+      enrollmentNumber: enrollment.enrollment_number,
       classId: councilClass.id,
       className: councilClass.display_name,
       gradeLevel,
       attendanceRate,
-      enrollmentStatus: snapshot?.enrollment_status ?? null,
-      attendanceSituation: enrollment.students.current_situation as DashboardStudent["attendanceSituation"],
+      enrollmentStatus,
+      attendanceSituation,
       pendingInterventions: pendingByEnrollment.get(enrollment.id) ?? 0,
       occurrences: { count: 0, latest: null },
       alerts: calculateStudentAlerts({ name, attendanceRate, gradeLevel, results: alertResults }, council.term, criteria),
     };
   });
   const flowOptions = { partialProgressionLimit: criteria.partialProgressionLimit, attendanceRetentionThreshold: criteria.attendanceRetentionThreshold };
-  const isFinalCouncil = council.term === 4;
-  const flowTargetRate = council.flow_target_rate === null ? null : Number(council.flow_target_rate);
-  const finalEvaluationByEnrollment = new Map<string, FinalStudentEvaluation>();
-  if (isFinalCouncil) {
-    for (const enrollment of activeEnrollments) {
-      const snapshot = snapshots.get(enrollment.id);
-      const councilClass = classMap.get(enrollment.council_class_id)!;
-      const alertResults = (resultsByEnrollment.get(enrollment.id) ?? []).filter((result) => result.term <= council.term).map((result) => ({
-        term: result.term,
-        grade: result.grade,
-        gradeMarker: result.grade_marker,
-        subjectId: result.subject_id,
-        subjectName: subjectMap.get(result.subject_id)?.display_name ?? "Disciplina",
-      }));
-      finalEvaluationByEnrollment.set(
-        enrollment.id,
-        evaluateFinalStudent({
-          gradeLevel: councilClass.grade_level as 1 | 2 | 3 | null,
-          attendanceRate: snapshot?.attendance_rate === null || snapshot?.attendance_rate === undefined ? null : Number(snapshot.attendance_rate),
-          enrollmentStatus: snapshot?.enrollment_status ?? null,
-          attendanceSituation: enrollment.students.current_situation as DashboardStudent["attendanceSituation"],
-          finalResultOverride: enrollment.final_result_override as FinalResultOverride | null,
-          manualAdjustmentSubjectIds: adjustmentsByEnrollment.get(enrollment.id) ?? [],
-          manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
-          results: alertResults,
-        }, {
-          considerFormativeItineraries: council.consider_formative_itineraries,
-          criteria,
-        }),
-      );
-    }
-  }
   const flowInputs: ProjectedFlowStudentInput[] = baseDashboardStudents.map((student) => ({
     id: student.enrollmentId,
     gradeLevel: student.gradeLevel,
@@ -333,6 +221,17 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
     const projection = projectedFlowByStudent.get(student.enrollmentId)!;
     return { ...student, projectedFlowStatus: projection.status, projectedFailedSubjects: projection.projectedFailedSubjects, projectedConclusion: projection.projectedConclusion };
   });
+  if (studentsOnly) return { students: dashboardStudents.sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) };
+
+  const activeEnrollmentById = new Map(activeEnrollments.map((item) => [item.id, item]));
+  const activeEnrollmentsByClass = new Map<string, typeof activeEnrollments>();
+  for (const enrollment of activeEnrollments) {
+    const values = activeEnrollmentsByClass.get(enrollment.council_class_id) ?? [];
+    values.push(enrollment);
+    activeEnrollmentsByClass.set(enrollment.council_class_id, values);
+  }
+  const behaviorsByEnrollment = new Map(behaviorCounts.map((item) => [item.enrollment_id, item.count]));
+  const pendingByClass = new Map(interventionsByClass.map((item) => [item.id, item.count]));
   const dashboardStudentByEnrollment = new Map(dashboardStudents.map((student) => [student.enrollmentId, student]));
   const dashboardStudentsByClass = new Map<string, DashboardStudent[]>();
   const flowInputsByClass = new Map<string, ProjectedFlowStudentInput[]>();
@@ -358,7 +257,7 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
       : calculateProjectedFlow(flowInputs.filter((student) => student.gradeLevel === gradeLevel), flowOptions).summary;
     return { id: String(gradeLevel), label: `${gradeLevel}ª série`, ...summary };
   }).filter((item) => item.total > 0);
-  const flowByClass = (classes ?? []).map((item) => {
+  const flowByClass = classes.map((item) => {
     const summary = isFinalCouncil
       ? summarizeFlowStudents(
           (dashboardStudentsByClass.get(item.id) ?? []).map((student) => ({
@@ -392,15 +291,14 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
   const bySubject = new Map<string, DashboardQualityItem>();
   const byClass = new Map<string, DashboardQualityItem>();
   const missingGradeDetails = new Map<string, Omit<DashboardMissingGradeDetail, "byTerm"> & { byTerm: Map<number, number> }>();
-  const activeEnrollmentSet = new Set(activeEnrollmentIds);
-  for (const result of results.filter((item) => item.term <= council.term && activeEnrollmentSet.has(item.enrollment_id))) {
-    const subject = subjectMap.get(result.subject_id);
-    const enrollment = activeEnrollmentById.get(result.enrollment_id);
+  for (const [enrollmentId, subjectId, term, grade, gradeMarker, missingAbsences] of results) {
+    const subject = subjectMap.get(subjectId);
+    const enrollment = activeEnrollmentById.get(enrollmentId);
     const councilClass = enrollment ? classMap.get(enrollment.council_class_id) : null;
     if (!subject || !councilClass) continue;
     const subjectQuality = qualityItem(bySubject, subject.normalized_name, subject.display_name);
     const classQuality = qualityItem(byClass, councilClass.id, councilClass.display_name);
-    const gradeResult = { grade: result.grade, gradeMarker: result.grade_marker };
+    const gradeResult = { grade, gradeMarker };
     const isMissing = isMissingGradeResult(gradeResult);
     const isSpecial = isSpecialGradeResult(gradeResult);
     if (isMissing) {
@@ -417,14 +315,14 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
         byTerm: new Map<number, number>(),
       };
       detail.missingGrades += 1;
-      detail.byTerm.set(result.term, (detail.byTerm.get(result.term) ?? 0) + 1);
+      detail.byTerm.set(term, (detail.byTerm.get(term) ?? 0) + 1);
       missingGradeDetails.set(key, detail);
     }
     if (isSpecial) { subjectQuality.specialResults += 1; classQuality.specialResults += 1; }
-    if (result.absences === null) { subjectQuality.missingAbsences += 1; classQuality.missingAbsences += 1; }
+    if (missingAbsences) { subjectQuality.missingAbsences += 1; classQuality.missingAbsences += 1; }
   }
 
-  const classSummaries: DashboardClassSummary[] = (classes ?? []).map((item) => {
+  const classSummaries: DashboardClassSummary[] = classes.map((item) => {
     const classStudents = dashboardStudentsByClass.get(item.id) ?? [];
     const classEnrollments = activeEnrollmentsByClass.get(item.id) ?? [];
     return {
@@ -447,16 +345,14 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
         if (!student?.alerts.academicRisk) return false;
         return !enrollment.discussed
           && enrollment.activities_status === "not_informed"
-          && !enrollment.pedagogical_observation
-          && !enrollment.positive_notes
+          && !enrollment.has_observation
+          && !enrollment.has_positive_notes
           && !(pendingByEnrollment.get(enrollment.id) ?? 0)
           && !(behaviorsByEnrollment.get(enrollment.id) ?? 0);
       }).length,
     };
   }).filter((item) => item.students > 0).sort((a, b) => b.academicRisk - a.academicRisk || b.monitoring - a.monitoring || a.name.localeCompare(b.name, "pt-BR"));
 
-  const importRecord = importResponse.data;
-  if (!importRecord) return emptyDashboard(periods);
   return {
     periods,
     selected,
@@ -478,7 +374,7 @@ export async function getPedagogicalDashboard(filters: DashboardFilters = {}): P
       infrequent: dashboardStudents.filter((student) => student.attendanceSituation === "infrequent").length,
       dropout: dashboardStudents.filter((student) => student.attendanceSituation === "dropout").length,
       missingGrades: [...bySubject.values()].reduce((total, item) => total + item.missingGrades, 0),
-      pendingInterventions: relevantInterventions.length,
+      pendingInterventions: interventionTotal,
     },
     matrix: matrix.sort((a, b) => (a.gradeLevel ?? 9) - (b.gradeLevel ?? 9) || a.displayName.localeCompare(b.displayName, "pt-BR")),
     classes: classSummaries,
@@ -510,7 +406,7 @@ export async function getPedagogicalDashboardOverview(filters: DashboardFilters 
 }
 
 export async function getPedagogicalDashboardStudents(filters: DashboardFilters, query: DashboardStudentQuery): Promise<DashboardStudentsPage> {
-  const dashboard = await getPedagogicalDashboard(filters);
+  const dashboard = await getPedagogicalDashboard(filters, true, normalizeDashboardSearch(query.search ?? ""));
   const students = filterDashboardStudents(dashboard.students, query);
   const cursor = Math.max(0, query.cursor ?? 0);
   const limit = Math.min(100, Math.max(1, query.limit ?? 30));
