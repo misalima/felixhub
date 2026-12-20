@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { finalStatusLabel } from "@/lib/class-council/finalCouncil";
 import { shortSubjectName } from "@/lib/class-council/presentation";
-import type { FinalCouncilSummary, FinalStudentEvaluation, FinalStudentStatus } from "@/types/class-council";
+import type { FinalCouncilSummary, FinalStudentEvaluation, FinalStudentStatus, FinalSubjectEvaluation } from "@/types/class-council";
 
 const STATUS_STYLE: Record<FinalStudentStatus, string> = {
   approved: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200",
@@ -20,11 +20,18 @@ const STATUS_STYLE: Record<FinalStudentStatus, string> = {
   transferred: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200",
 };
 
+type FinalStatusBadgeEvaluation = Pick<FinalStudentEvaluation,
+  "status" | "gradeLevel" | "certainty" | "approvedWithAdjustment" | "hasHardFinal" | "isManualOverride" | "reasonLabel"
+> & {
+  adjustmentSubjects: Pick<FinalSubjectEvaluation, "subjectId">[];
+  finalExamSubjects: Pick<FinalSubjectEvaluation, "subjectId" | "subjectName" | "requiredFinalExamGrade">[];
+};
+
 export function FinalStatusBadge({
   evaluation,
   compact = false,
 }: {
-  evaluation: FinalStudentEvaluation;
+  evaluation: FinalStatusBadgeEvaluation;
   compact?: boolean;
 }) {
   const label = finalStatusLabel(evaluation.status, evaluation.gradeLevel);

@@ -294,32 +294,34 @@ export async function listCouncilClassOptions(councilId: string): Promise<Counci
   return (data ?? []).map(({ id, official_code, display_name }) => ({ id, official_code, display_name }));
 }
 
-export async function getCouncilOverview(councilId: string) {
-  const { data: councilRow, error: councilError } = await supabaseAdmin
-    .from("class_councils")
-    .select("id, school_year, term, offering, meeting_date, status, criteria, current_import_id, consider_formative_itineraries, flow_target_rate")
-    .eq("id", councilId)
-    .is("archived_at", null)
-    .maybeSingle();
+export async function getCouncilOverview(councilId: string, { includeReportData = true } = {}) {
+  const [{ data: councilRow, error: councilError }, { data: classes, error: classesError }, { data: imports, error: importsError }] = await Promise.all([
+    supabaseAdmin
+      .from("class_councils")
+      .select("id, school_year, term, offering, meeting_date, status, criteria, current_import_id, consider_formative_itineraries, flow_target_rate")
+      .eq("id", councilId)
+      .is("archived_at", null)
+      .maybeSingle(),
+    supabaseAdmin
+      .from("class_council_classes")
+      .select("id, official_code, display_name, grade_label, grade_level, shift, status, completed_at, class_strengths, general_difficulties, behavior_and_coexistence, learning_aspects, collective_strategies, final_summary, next_year_observations")
+      .eq("council_id", councilId)
+      .order("display_name"),
+    supabaseAdmin
+      .from("class_council_imports")
+      .select("id, version, status, original_file_name, file_size_bytes, created_at, confirmed_at")
+      .eq("council_id", councilId)
+      .order("version", { ascending: false }),
+  ]);
   assertNoError(councilError);
   if (!councilRow) throw new CouncilDomainError("Conselho não encontrado.", 404, "not_found");
+  assertNoError(classesError);
+  assertNoError(importsError);
   const council = {
     ...councilRow,
     flow_target_rate: councilRow.flow_target_rate === null ? null : Number(councilRow.flow_target_rate),
   };
 
-  const { data: classes, error: classesError } = await supabaseAdmin
-    .from("class_council_classes")
-    .select("id, official_code, display_name, grade_label, grade_level, shift, status, completed_at, class_strengths, general_difficulties, behavior_and_coexistence, learning_aspects, collective_strategies, final_summary, next_year_observations")
-    .eq("council_id", councilId)
-    .order("display_name");
-  assertNoError(classesError);
-  const { data: imports, error: importsError } = await supabaseAdmin
-    .from("class_council_imports")
-    .select("id, version, status, original_file_name, file_size_bytes, created_at, confirmed_at")
-    .eq("council_id", councilId)
-    .order("version", { ascending: false });
-  assertNoError(importsError);
   const classIds = (classes ?? []).map((item) => item.id);
   if (!council.current_import_id || !classIds.length) {
     return {
@@ -341,7 +343,7 @@ export async function getCouncilOverview(councilId: string) {
     listImportResults(council.current_import_id, undefined, council.term),
     supabaseAdmin.from("class_council_subjects").select("id, council_class_id, display_name, teacher_name").in("council_class_id", classIds),
     supabaseAdmin.from("class_council_interventions").select("id, status, description, responsible_name, due_date, origin_class_id, origin_enrollment_id, target_type").eq("origin_council_id", councilId).in("status", ["pending", "in_progress"]),
-    supabaseAdmin.from("class_council_participants").select("council_class_id, name, role_or_subject, position").in("council_class_id", classIds).order("position"),
+    includeReportData ? supabaseAdmin.from("class_council_participants").select("council_class_id, name, role_or_subject, position").in("council_class_id", classIds).order("position") : { data: [], error: null },
     listStudentOccurrenceSummaries(undefined, council.school_year),
   ]);
   for (const response of [subjectResponse, interventionResponse, participantResponse]) assertNoError(response.error);
@@ -353,7 +355,7 @@ export async function getCouncilOverview(councilId: string) {
   const activeEnrollments = filterActiveEnrollments(enrollments, snapshotRows);
   const activeEnrollmentIds = activeEnrollments.map((enrollment) => enrollment.id);
   const [behaviorRows, adjustmentRows] = await Promise.all([
-    listCouncilBehaviors(activeEnrollmentIds),
+    includeReportData ? listCouncilBehaviors(activeEnrollmentIds) : Promise.resolve([]),
     council.term === 4 ? listCouncilGradeAdjustments(activeEnrollmentIds) : Promise.resolve([]),
   ]);
   const { approveByEnrollment: adjustmentsByEnrollment, allowFinalByEnrollment } = groupGradeAdjustments(adjustmentRows);
@@ -363,8 +365,8 @@ export async function getCouncilOverview(councilId: string) {
     current.push(behavior);
     behaviorsByEnrollment.set(behavior.enrollment_id, current);
   }
-  const activitiesByEnrollment = new Map(activeEnrollments.map((enrollment) => [enrollment.id, enrollment.activities_status]));
-  const attendanceSituationByEnrollment = new Map(activeEnrollments.map((enrollment) => [enrollment.id, enrollment.students.current_situation as AttendanceSituation]));
+  const activitiesByEnrollment = new Map(includeReportData ? activeEnrollments.map((enrollment) => [enrollment.id, enrollment.activities_status]) : []);
+  const attendanceSituationByEnrollment = new Map(includeReportData ? activeEnrollments.map((enrollment) => [enrollment.id, enrollment.students.current_situation as AttendanceSituation]) : []);
   const criteria = resolveCouncilCriteria(council.criteria);
   const resultsByEnrollment = new Map<string, Array<{ term: number; grade: number | null; gradeMarker: string | null; subject_id: string }>>();
   for (const result of resultRows) {
@@ -445,7 +447,7 @@ export async function getCouncilOverview(councilId: string) {
       const classEvals = classFinalEvaluations.get(enrollment.council_class_id) ?? [];
       classEvals.push(finalEvaluation);
       classFinalEvaluations.set(enrollment.council_class_id, classEvals);
-      if (finalEvaluation.status !== "transferred" && finalEvaluation.status !== "dropout") {
+      if (includeReportData && finalEvaluation.status !== "transferred" && finalEvaluation.status !== "dropout") {
         const councilClass = classById.get(enrollment.council_class_id);
         const termGradesBySubject = new Map<string, Partial<Record<1 | 2 | 3 | 4, number | null>>>();
         for (const result of alertResults) {
@@ -557,7 +559,7 @@ export async function getCouncilOverview(councilId: string) {
     }
   }
   const studentNamesByEnrollment = new Map(studentDetails.map((student) => [student.enrollmentId, student.name]));
-  const studentProblemsByEnrollment = new Map(studentDetails.map((student) => {
+  const studentProblemsByEnrollment = new Map((includeReportData ? studentDetails : []).map((student) => {
     const problems = new Set<string>();
     for (const reason of student.alerts.reasons) problems.add(reason);
     const activitiesStatus = activitiesByEnrollment.get(student.enrollmentId);
@@ -619,6 +621,57 @@ export async function getCouncilOverview(councilId: string) {
     subjectRanking: [...subjectCounts.values()].map((item) => ({ ...item, percentage: item.numeric ? Math.round((item.low / item.numeric) * 1000) / 10 : 0 })).sort((a, b) => b.low - a.low).slice(0, 12),
   };
 }
+
+export async function getCouncilPage(councilId: string) {
+  const { council, classes, imports, metrics, finalSummary, studentDetails, interventionDetails, subjectRanking } =
+    await getCouncilOverview(councilId, { includeReportData: false });
+  return {
+    council,
+    classes: classes.map(({ id, official_code, display_name, grade_level, status, studentCount, atRiskCount, finalSummary }) => ({
+      id, official_code, display_name, grade_level, status, studentCount, atRiskCount, finalSummary,
+    })),
+    imports,
+    metrics,
+    finalSummary,
+    subjectRanking,
+    studentDetails: studentDetails.map(({ studentId, enrollmentId, name, enrollmentNumber, classId, className, attendanceRate, attendanceSituation, alerts, finalEvaluation, occurrences }) => ({
+      studentId, enrollmentId, name, enrollmentNumber, classId, className, attendanceRate, attendanceSituation, occurrences,
+      alerts: {
+        academicStatus: alerts.academicStatus,
+        academicAlert: alerts.academicAlert,
+        atRisk: alerts.atRisk,
+        lowAttendance: alerts.lowAttendance,
+        evolution: alerts.evolution,
+        currentLowGradeCount: alerts.currentLowGradeCount,
+        previousLowGradeCount: alerts.previousLowGradeCount,
+        reasons: council.term === 4 ? [] : alerts.reasons,
+        subjectDetails: council.term === 4 ? [] : alerts.subjectDetails
+          .filter(({ offPace, missingGradeCount }) => offPace || missingGradeCount > 0)
+          .map(({ subjectName, offPace, missingGradeCount }) => ({ subjectName, offPace, missingGradeCount })),
+      },
+      finalEvaluation: finalEvaluation && {
+        status: finalEvaluation.status,
+        gradeLevel: finalEvaluation.gradeLevel,
+        certainty: finalEvaluation.certainty,
+        hasHardFinal: finalEvaluation.hasHardFinal,
+        isManualOverride: finalEvaluation.isManualOverride,
+        reasonLabel: finalEvaluation.reasonLabel,
+        approvedWithAdjustment: finalEvaluation.approvedWithAdjustment,
+        countsAsFailed: finalEvaluation.countsAsFailed,
+        needsDeliberation: finalEvaluation.needsDeliberation,
+        adjustmentSubjects: finalEvaluation.adjustmentSubjects.map(({ subjectId }) => ({ subjectId })),
+        pendingSubjects: finalEvaluation.pendingSubjects.map(({ subjectName }) => ({ subjectName })),
+        noResultSubjects: finalEvaluation.noResultSubjects.map(({ subjectName }) => ({ subjectName })),
+        finalExamSubjects: finalEvaluation.finalExamSubjects.map(({ subjectId, subjectName, requiredFinalExamGrade }) => ({ subjectId, subjectName, requiredFinalExamGrade })),
+      },
+    })),
+    interventionDetails: interventionDetails.map(({ id, status, description, responsible_name, due_date, className, studentName }) => ({
+      id, status, description, responsible_name, due_date, className, studentName,
+    })),
+  };
+}
+
+export type CouncilPageData = Awaited<ReturnType<typeof getCouncilPage>>;
 
 export async function archiveCouncil(councilId: string, actorId: string) {
   const archivedAt = new Date().toISOString();

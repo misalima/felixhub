@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   requireCouncilStaff: vi.fn(),
   archiveCouncil: vi.fn(),
   getCouncilOverview: vi.fn(),
+  getCouncilPage: vi.fn(),
   listCouncilClassOptions: vi.fn(),
 }));
 
@@ -17,6 +18,7 @@ vi.mock("@/lib/class-council/auth", () => ({
 vi.mock("@/services/server/classCouncilService", () => ({
   archiveCouncil: mocks.archiveCouncil,
   getCouncilOverview: mocks.getCouncilOverview,
+  getCouncilPage: mocks.getCouncilPage,
   listCouncilClassOptions: mocks.listCouncilClassOptions,
 }));
 
@@ -53,14 +55,29 @@ describe("GET /api/class-councils/:councilId", () => {
 
     expect(await (await get()).json()).toEqual(overview);
     expect(mocks.getCouncilOverview).toHaveBeenCalledExactlyOnceWith(councilId);
+    expect(mocks.getCouncilPage).not.toHaveBeenCalled();
     expect(mocks.listCouncilClassOptions).not.toHaveBeenCalled();
   });
 
-  it("não consulta opções para uma sessão sem acesso ou com ID inválido", async () => {
+  it("consulta a versão compacta para a página do Conselho", async () => {
+    const page = { council: { id: councilId }, studentDetails: [] };
+    mocks.getCouncilPage.mockResolvedValue(page);
+
+    const response = await get("?view=page");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(page);
+    expect(mocks.getCouncilPage).toHaveBeenCalledExactlyOnceWith(councilId);
+    expect(mocks.getCouncilOverview).not.toHaveBeenCalled();
+    expect(mocks.listCouncilClassOptions).not.toHaveBeenCalled();
+  });
+
+  it.each(["class-options", "page"])("não consulta a visão %s sem acesso ou com ID inválido", async (view) => {
     mocks.requireCouncilStaff.mockRejectedValueOnce(new CouncilAuthError("Acesso restrito.", 403));
 
-    expect((await get("?view=class-options")).status).toBe(403);
-    expect((await get("?view=class-options", "invalido")).status).toBe(400);
+    expect((await get(`?view=${view}`)).status).toBe(403);
+    expect((await get(`?view=${view}`, "invalido")).status).toBe(400);
+    expect(mocks.getCouncilPage).not.toHaveBeenCalled();
     expect(mocks.listCouncilClassOptions).not.toHaveBeenCalled();
     expect(mocks.getCouncilOverview).not.toHaveBeenCalled();
   });
