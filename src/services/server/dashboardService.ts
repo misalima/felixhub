@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateStudentAlerts } from "@/lib/class-council/calculateAlerts";
 import { calculateProjectedFlow, type ProjectedFlowStudent, type ProjectedFlowStudentInput, type ProjectedFlowSummary } from "@/lib/class-council/calculateFlow";
@@ -16,6 +17,13 @@ function assertNoError(error: { message: string } | null) {
 
 export type DashboardFilters = { year?: number; term?: number };
 export type DashboardStudentQuery = { metric?: DashboardStudentFilter; gradeLevel?: 1 | 2 | 3; subjectIds?: string[]; search?: string; cursor?: number; limit?: number };
+
+type DashboardOverview = Omit<PedagogicalDashboardOverviewData, "periods">;
+type DashboardPopulation = Pick<PedagogicalDashboardData, "students">;
+type DashboardOverviewContext = {
+  periods: Array<DashboardPeriod & { importId: string }>;
+  revision: string | null;
+};
 
 type DashboardInputs = {
   council: Pick<Tables<"class_councils">, "id" | "term" | "criteria" | "consider_formative_itineraries" | "flow_target_rate"> | null;
@@ -44,9 +52,17 @@ export async function listDashboardPeriods(): Promise<DashboardPeriod[]> {
     .not("current_import_id", "is", null)
     .is("archived_at", null)
     .order("school_year", { ascending: false })
-    .order("term", { ascending: false });
+    .order("term", { ascending: false })
+    .order("id");
   assertNoError(error);
   return (data ?? []).map((item) => ({ councilId: item.id, year: item.school_year, term: item.term }));
+}
+
+function findDashboardPeriod<T extends DashboardPeriod>(periods: T[], filters: DashboardFilters): T | null {
+  return periods.find((period) =>
+    (filters.year === undefined || period.year === filters.year)
+    && (filters.term === undefined || period.term === filters.term),
+  ) ?? null;
 }
 
 function finalEvaluationToFlowStudent(id: string, evaluation: FinalStudentEvaluation): ProjectedFlowStudent {
@@ -102,10 +118,9 @@ function summarizeFlowStudents(items: Array<{ gradeLevel: 1 | 2 | 3 | null; proj
   };
 }
 
-function emptyDashboard(periods: DashboardPeriod[]): PedagogicalDashboardData {
+function emptyDashboardOverview(): DashboardOverview {
   const emptyFlow = calculateProjectedFlow([]).summary;
   return {
-    periods,
     selected: null,
     source: null,
     metrics: { students: 0, monitoring: 0, retentionRisk: 0, completionRisk: 0, lowAttendance: 0, infrequent: 0, dropout: 0, missingGrades: 0, pendingInterventions: 0 },
@@ -113,7 +128,6 @@ function emptyDashboard(periods: DashboardPeriod[]): PedagogicalDashboardData {
     classes: [],
     quality: { missingAttendance: 0, bySubject: [], byClass: [], missingGradeDetails: [] },
     flow: { overall: emptyFlow, byGrade: [], byClass: [] },
-    students: [],
   };
 }
 
@@ -123,15 +137,10 @@ function qualityItem(map: Map<string, DashboardQualityItem>, id: string, label: 
   return current;
 }
 
-function getPedagogicalDashboard(filters: DashboardFilters): Promise<PedagogicalDashboardData>;
-function getPedagogicalDashboard(filters: DashboardFilters, studentsOnly: true, search: string): Promise<Pick<PedagogicalDashboardData, "students">>;
-async function getPedagogicalDashboard(filters: DashboardFilters, studentsOnly = false, search = ""): Promise<PedagogicalDashboardData | Pick<PedagogicalDashboardData, "students">> {
-  const periods = await listDashboardPeriods();
-  const selected = periods.find((period) =>
-    (filters.year === undefined || period.year === filters.year)
-    && (filters.term === undefined || period.term === filters.term),
-  ) ?? null;
-  if (!selected) return emptyDashboard(periods);
+function getPedagogicalDashboard(selected: DashboardPeriod | null): Promise<DashboardOverview>;
+function getPedagogicalDashboard(selected: DashboardPeriod | null, studentsOnly: true, search: string): Promise<DashboardPopulation>;
+async function getPedagogicalDashboard(selected: DashboardPeriod | null, studentsOnly = false, search = ""): Promise<DashboardOverview | DashboardPopulation> {
+  if (!selected) return studentsOnly ? { students: [] } : emptyDashboardOverview();
 
   const { data, error } = await supabaseAdmin.rpc("read_dashboard_inputs", {
     p_council_id: selected.councilId,
@@ -142,7 +151,7 @@ async function getPedagogicalDashboard(filters: DashboardFilters, studentsOnly =
   });
   assertNoError(error);
   const { council, importRecord, classes, enrollments: activeEnrollments, subjects, interventionTotal, interventionsByClass, interventionsByEnrollment, results, behaviorCounts, gradeAdjustments } = data as unknown as DashboardInputs;
-  if (!council || !importRecord || !classes.length) return emptyDashboard(periods);
+  if (!council || !importRecord || !classes.length) return studentsOnly ? { students: [] } : emptyDashboardOverview();
   const adjustmentsByEnrollment = new Map<string, string[]>();
   const allowFinalByEnrollment = new Map<string, string[]>();
   for (const row of gradeAdjustments) {
@@ -354,7 +363,6 @@ async function getPedagogicalDashboard(filters: DashboardFilters, studentsOnly =
   }).filter((item) => item.students > 0).sort((a, b) => b.academicRisk - a.academicRisk || b.monitoring - a.monitoring || a.name.localeCompare(b.name, "pt-BR"));
 
   return {
-    periods,
     selected,
     source: {
       importId: importRecord.id,
@@ -396,17 +404,41 @@ async function getPedagogicalDashboard(filters: DashboardFilters, studentsOnly =
       flowTargetRate,
       finalSummary,
     },
-    students: dashboardStudents.sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
   };
 }
 
+const readCachedDashboardOverview = unstable_cache(
+  (selected: DashboardPeriod, _importId: string, _revision: string) => getPedagogicalDashboard(selected),
+  [
+    "pedagogical-dashboard-overview-v1",
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+    process.env.VERCEL_GIT_COMMIT_SHA ?? "",
+  ],
+  { revalidate: 300 },
+);
+
 export async function getPedagogicalDashboardOverview(filters: DashboardFilters = {}): Promise<PedagogicalDashboardOverviewData> {
-  const { students: _students, ...overview } = await getPedagogicalDashboard(filters);
-  return overview;
+  const { data, error } = await supabaseAdmin.rpc("read_dashboard_overview_context");
+  if (error || !data) {
+    // The revision is required only for safe caching, not for rendering.
+    const periods = await listDashboardPeriods();
+    return { ...await getPedagogicalDashboard(findDashboardPeriod(periods, filters)), periods };
+  }
+
+  const { periods: available, revision } = data as unknown as DashboardOverviewContext;
+  const periods = available.map(({ importId: _importId, ...period }) => period);
+  const selected = findDashboardPeriod(available, filters);
+  if (!selected) return { ...emptyDashboardOverview(), periods };
+  const { importId, ...period } = selected;
+  const overview = revision
+    ? await readCachedDashboardOverview(period, importId, revision)
+    : await getPedagogicalDashboard(period);
+  return { ...overview, periods };
 }
 
 export async function getPedagogicalDashboardStudents(filters: DashboardFilters, query: DashboardStudentQuery): Promise<DashboardStudentsPage> {
-  const dashboard = await getPedagogicalDashboard(filters, true, normalizeDashboardSearch(query.search ?? ""));
+  const selected = findDashboardPeriod(await listDashboardPeriods(), filters);
+  const dashboard = await getPedagogicalDashboard(selected, true, normalizeDashboardSearch(query.search ?? ""));
   const students = filterDashboardStudents(dashboard.students, query);
   const cursor = Math.max(0, query.cursor ?? 0);
   const limit = Math.min(100, Math.max(1, query.limit ?? 30));

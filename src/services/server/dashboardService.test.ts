@@ -1,8 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), occurrences: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  from: vi.fn(),
+  rpc: vi.fn(),
+  occurrences: vi.fn(),
+  cache: new Map<string, Promise<unknown>>(),
+  context: vi.fn(),
+  inputs: vi.fn(),
+}));
 vi.mock("@/lib/supabaseAdmin", () => ({ supabaseAdmin: { from: mocks.from, rpc: mocks.rpc } }));
 vi.mock("@/services/server/studentOccurrenceService", () => ({ listStudentOccurrenceSummaries: mocks.occurrences }));
+vi.mock("next/cache", () => ({
+  unstable_cache: (read: (...args: unknown[]) => Promise<unknown>) => (...args: unknown[]) => {
+    const key = JSON.stringify(args);
+    if (!mocks.cache.has(key)) mocks.cache.set(key, read(...args));
+    return mocks.cache.get(key);
+  },
+}));
 
 import { getPedagogicalDashboardOverview, getPedagogicalDashboardStudents } from "./dashboardService";
 
@@ -54,16 +68,23 @@ function periods(rows: Array<{ id: string; school_year: number; term: number }>)
 describe("dashboard pedagógico", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.cache.clear();
     periods([{ id: councilId, school_year: 2026, term }]);
-    mocks.rpc.mockResolvedValue({ data: fixture, error: null });
+    mocks.context.mockResolvedValue({
+      data: { periods: [{ councilId, year: 2026, term, importId: "import" }], revision: "0" },
+      error: null,
+    });
+    mocks.inputs.mockResolvedValue({ data: fixture, error: null });
+    mocks.rpc.mockImplementation((name: string, args: unknown) =>
+      name === "read_dashboard_overview_context" ? mocks.context() : mocks.inputs(args));
     mocks.occurrences.mockResolvedValue(new Map());
   });
 
   it("monta o resumo com uma leitura da importação e mantém as regras de avaliação", async () => {
     const overview = await getPedagogicalDashboardOverview({ year: 2026 });
 
-    expect(mocks.from).toHaveBeenCalledExactlyOnceWith("class_councils");
-    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("read_dashboard_inputs", {
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.inputs).toHaveBeenCalledExactlyOnceWith({
       p_council_id: councilId, p_students_only: false, p_search: "",
     });
     expect(overview).not.toHaveProperty("students");
@@ -74,6 +95,44 @@ describe("dashboard pedagógico", () => {
       expect.objectContaining({ id: "arte", specialResults: 4, missingGrades: 0 }),
     ]));
     expect(overview.flow.finalSummary).toMatchObject({ approved: 1, dropout: 1, totalAdjustments: 1 });
+  });
+
+  it("reusa o resumo do mesmo período e recalcula após uma nova revisão", async () => {
+    const first = await getPedagogicalDashboardOverview();
+    const repeated = await getPedagogicalDashboardOverview({ year: 2026, term });
+    expect(repeated).toEqual(first);
+    expect(mocks.context).toHaveBeenCalledTimes(2);
+    expect(mocks.inputs).toHaveBeenCalledTimes(1);
+    expect(mocks.cache.size).toBe(1);
+
+    mocks.context.mockResolvedValueOnce({
+      data: { periods: [{ councilId, year: 2026, term, importId: "import" }], revision: "1" },
+      error: null,
+    });
+    mocks.inputs.mockResolvedValueOnce({ data: { ...fixture, interventionTotal: 0 }, error: null });
+    const changed = await getPedagogicalDashboardOverview();
+    expect(changed.metrics.pendingInterventions).toBe(0);
+    expect(mocks.inputs).toHaveBeenCalledTimes(2);
+  });
+
+  it("não mistura resumos de importações diferentes", async () => {
+    await getPedagogicalDashboardOverview();
+    mocks.context.mockResolvedValueOnce({
+      data: { periods: [{ councilId, year: 2026, term, importId: "replacement" }], revision: "0" },
+      error: null,
+    });
+    mocks.inputs.mockResolvedValueOnce({ data: { ...fixture, importRecord: { ...fixture.importRecord, id: "replacement", version: 3 } }, error: null });
+    const changed = await getPedagogicalDashboardOverview();
+    expect(changed.source).toMatchObject({ importId: "replacement", version: 3 });
+    expect(mocks.inputs).toHaveBeenCalledTimes(2);
+  });
+
+  it("renderiza sem cache quando a consulta da revisão não está disponível", async () => {
+    mocks.context.mockResolvedValue({ data: null, error: { code: "PGRST202" } });
+    expect((await getPedagogicalDashboardOverview()).metrics.students).toBe(2);
+    expect((await getPedagogicalDashboardOverview()).metrics.students).toBe(2);
+    expect(mocks.inputs).toHaveBeenCalledTimes(2);
+    expect(mocks.cache.size).toBe(0);
   });
 
   it("envia a busca normalizada e só enriquece estudantes da página", async () => {
@@ -96,6 +155,6 @@ describe("dashboard pedagógico", () => {
     const overview = await getPedagogicalDashboardOverview({ year: 2000 });
     expect(overview.selected).toBeNull();
     expect(overview.metrics.students).toBe(0);
-    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.inputs).not.toHaveBeenCalled();
   });
 });

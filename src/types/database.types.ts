@@ -990,6 +990,12 @@ export type Database = {
           },
         ]
       }
+      dashboard_overview_revisions: {
+        Row: { transaction_id: number; revision: number }
+        Insert: { transaction_id: number; revision?: number }
+        Update: { transaction_id?: number; revision?: number }
+        Relationships: []
+      }
       exam_questions: {
         Row: {
           exam_id: string
@@ -1595,6 +1601,7 @@ export type Database = {
         Args: { p_council_id: string; p_students_only?: boolean; p_search?: string }
         Returns: Json
       }
+      read_dashboard_overview_context: { Args: never; Returns: Json }
       set_student_current_situation: {
         Args: {
           p_actor_id: string
