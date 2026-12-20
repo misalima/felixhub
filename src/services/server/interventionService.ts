@@ -42,6 +42,7 @@ export type ListInterventionsOptions = {
   all?: boolean;
   metadataOnly?: boolean;
   includeMetadata?: boolean;
+  includeCouncilContext?: boolean;
   studentIds?: string[];
 };
 
@@ -127,7 +128,8 @@ export async function listInterventions(options: ListInterventionsOptions = { al
   if (error) throw new Error(error.message);
   const { rows, total, effectiveYear, meta } = data as unknown as InterventionPage;
 
-  const enrollmentIds = [...new Set(rows.flatMap((row) => row.origin_enrollment_id ? [row.origin_enrollment_id] : []))];
+  const includeCouncilContext = options.includeCouncilContext !== false;
+  const enrollmentIds = includeCouncilContext ? [...new Set(rows.flatMap((row) => row.origin_enrollment_id ? [row.origin_enrollment_id] : []))] : [];
   const importIds = [...new Set(rows.flatMap(({ origin_council: council }) => council?.current_import_id ? [council.current_import_id] : []))];
   const context = await loadCouncilContexts(enrollmentIds, importIds);
   const enrollmentById = new Map(context.enrollments.map((enrollment) => [enrollment.id, enrollment]));
@@ -191,7 +193,7 @@ export async function listInterventions(options: ListInterventionsOptions = { al
       },
       targetClass: classCode || className !== "Sem turma vinculada" ? { schoolYear, className, classCode } : null,
       student: student ? { id: student.id, name: student.canonical_name, enrollmentNumber: student.enrollment_number } : null,
-      councilContext: enrollmentId ? {
+      councilContext: includeCouncilContext && enrollmentId ? {
         lowGradeCount,
         behaviors: (behaviorsByEnrollment.get(enrollmentId) ?? []).map((behavior) => ({
           category: behavior.category as BehaviorCategory,

@@ -1,11 +1,5 @@
 import { CouncilDomainError } from "./validation";
 
-export function assertClassCanComplete(participantCount: number) {
-  if (participantCount < 1) {
-    throw new CouncilDomainError("Adicione pelo menos um participante antes de concluir a turma.", 409, "participant_required");
-  }
-}
-
 export function assertCouncilCanComplete(input: { hasCurrentImport: boolean; classStatuses: string[] }) {
   if (!input.hasCurrentImport) throw new CouncilDomainError("O conselho precisa de uma importação confirmada.", 409, "import_required");
   if (!input.classStatuses.length) throw new CouncilDomainError("O conselho não possui turmas.", 409, "classes_required");

@@ -85,3 +85,8 @@ export type StudentProfileData = {
     occurrences: number;
   };
 };
+
+export type StudentRecordSections = { history: boolean; interventions: boolean; occurrences: boolean };
+export type StudentRecordData = Omit<StudentProfileData, "latest"> & {
+  latest: { class: { name: string }; snapshot: { attendanceRate: number | null } } | null;
+};

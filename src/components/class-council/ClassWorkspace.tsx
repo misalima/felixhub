@@ -33,23 +33,11 @@ import {
   summarizeFinalCouncil,
 } from "@/lib/class-council/finalCouncil";
 import { classStatusBadgeClass, classStatusLabel, shortSubjectName } from "@/lib/class-council/presentation";
+import { createStudentAutosave, type StudentDraft } from "@/lib/class-council/studentAutosave";
 import { hasStudentCouncilRecord, shouldAutoMarkAsDiscussed } from "@/lib/class-council/studentRecord";
 import { STUDENT_SITUATION_LABELS } from "@/lib/students/situations";
-import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, FinalResultOverride, FinalStudentEvaluation, FinalStudentStatus, InterventionStatus, ClassWorkspaceData, Result, SubjectResultSummary, Behavior, Intervention, InterventionPatch, Student } from "@/types/class-council";
+import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, FinalStudentEvaluation, FinalStudentStatus, InterventionStatus, ClassWorkspaceData, Result, SubjectResultSummary, Behavior, Intervention, InterventionPatch, Student } from "@/types/class-council";
 
-
-type StudentDraft = {
-  discussed: boolean;
-  activitiesStatus: ActivitiesStatus;
-  attendanceSituation: AttendanceSituation;
-  pedagogicalObservation: string;
-  positiveNotes: string;
-  behaviors: Behavior[];
-  finalResultOverride: FinalResultOverride | null;
-  nextYearNotes: string;
-  gradeAdjustmentSubjectIds: string[];
-  allowFinalExamSubjectIds: string[];
-};
 type SaveState = "idle" | "saving" | "saved" | "error";
 type WorkspaceTab = "students" | "class" | "occurrences" | "participants" | "views";
 
@@ -163,8 +151,7 @@ export function ClassWorkspace({ initialData, councilId, classId, reload, patchW
   const [drafts, setDrafts] = useState<Record<string, StudentDraft>>(() => initialDrafts(initialData.students));
   const [studentInterventions, setStudentInterventions] = useState<Record<string, Intervention[]>>(() => initialStudentInterventions(initialData.students));
   const draftsRef = useRef(drafts);
-  const savedRef = useRef<Record<string, string>>(Object.fromEntries(Object.entries(drafts).map(([id, draft]) => [id, JSON.stringify(draft)])));
-  const sequenceRef = useRef(0);
+  const [autosave] = useState(() => createStudentAutosave(drafts, isFinalTerm));
   const [saveState, setSaveState] = useState<Record<string, SaveState>>({});
   const [pendingOperations, setPendingOperations] = useState<Set<string>>(() => new Set());
   const pendingOperationsRef = useRef(pendingOperations);
@@ -177,26 +164,24 @@ export function ClassWorkspace({ initialData, councilId, classId, reload, patchW
   const [classInterventionCount, setClassInterventionCount] = useState(initialData.classInterventions.length);
   const [startDialogOpen, setStartDialogOpen] = useState(initialData.class.status === "not_started");
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("students");
-  useEffect(() => { draftsRef.current = drafts; }, [drafts]);
   useEffect(() => { setConsiderItineraries(Boolean(initialData.council.consider_formative_itineraries)); }, [initialData.council.consider_formative_itineraries]);
   useEffect(() => { setFlowTargetRate(initialData.council.flow_target_rate ?? null); }, [initialData.council.flow_target_rate]);
   useEffect(() => {
     const serverDrafts = initialDrafts(initialData.students);
-    setDrafts((current) => {
-      const next: Record<string, StudentDraft> = {};
-      for (const [enrollmentId, serverDraft] of Object.entries(serverDrafts)) {
-        const currentDraft = current[enrollmentId];
-        const currentSerialized = currentDraft ? JSON.stringify(currentDraft) : null;
-        const hasUnsavedChanges = Boolean(currentDraft && savedRef.current[enrollmentId] !== currentSerialized);
-        next[enrollmentId] = hasUnsavedChanges ? currentDraft : serverDraft;
-        if (!hasUnsavedChanges) savedRef.current[enrollmentId] = JSON.stringify(serverDraft);
+    for (const [id, serverDraft] of Object.entries(serverDrafts)) {
+      const current = draftsRef.current[id];
+      if (current && autosave.hasPending(id, current)) {
+        serverDrafts[id] = current;
+      } else {
+        autosave.acceptServerDraft(id, serverDraft);
       }
-      return next;
-    });
+    }
+    draftsRef.current = serverDrafts;
+    setDrafts(serverDrafts);
     if (![...pendingOperationsRef.current].some((operation) => operation.startsWith("student-intervention-"))) {
       setStudentInterventions(initialStudentInterventions(initialData.students));
     }
-  }, [initialData.students]);
+  }, [autosave, initialData.students]);
   useEffect(() => { setStartDialogOpen(initialData.class.status === "not_started"); }, [initialData.class.id, initialData.class.status]);
   useEffect(() => { setClassInterventionCount(initialData.classInterventions.length); }, [initialData.class.id, initialData.classInterventions.length]);
   useEffect(() => { setFinalExamSubjectFilter("all"); }, [initialData.class.id]);
@@ -420,9 +405,10 @@ export function ClassWorkspace({ initialData, councilId, classId, reload, patchW
   ]);
   const selected = initialData.students.find((item) => item.enrollmentId === selectedId) ?? students[0];
   const selectedIndex = students.findIndex((item) => item.enrollmentId === selected?.enrollmentId);
+  const activeEnrollmentId = selected?.enrollmentId;
+  const activeDraft = activeEnrollmentId ? drafts[activeEnrollmentId] : undefined;
   const hasPendingSaves = pendingOperations.size > 0
-    || Object.values(saveState).some((value) => value === "saving")
-    || Object.entries(drafts).some(([id, draft]) => savedRef.current[id] !== JSON.stringify(draft));
+    || Object.entries(drafts).some(([id, draft]) => autosave.hasPending(id, draft));
   const discussedStudentCount = Object.values(drafts).filter((draft) => draft.discussed).length;
   const atRiskStudentCount = initialData.students.filter((student) => student.alerts.atRisk).length;
   const individualInterventionCount = Object.values(studentInterventions).reduce((total, items) => total + items.length, 0);
@@ -438,71 +424,53 @@ export function ClassWorkspace({ initialData, councilId, classId, reload, patchW
     setStudentInterventions((current) => ({ ...current, [enrollmentId]: update(current[enrollmentId] ?? []) }));
   }, []);
 
-  const saveStudent = useCallback(async (enrollmentId: string) => {
-    const draft = draftsRef.current[enrollmentId];
-    if (!draft || savedRef.current[enrollmentId] === JSON.stringify(draft) || initialData.readOnly) return true;
-    const sequence = ++sequenceRef.current;
-    setSaveState((current) => ({ ...current, [enrollmentId]: "saving" }));
-    try {
-      const payload = isFinalTerm
-        ? {
-            discussed: draft.discussed,
-            attendanceSituation: draft.attendanceSituation,
-            finalResultOverride: draft.finalResultOverride,
-            nextYearNotes: draft.nextYearNotes,
-            gradeAdjustmentSubjectIds: draft.gradeAdjustmentSubjectIds,
-            allowFinalExamSubjectIds: draft.allowFinalExamSubjectIds,
-          }
-        : {
-            discussed: draft.discussed,
-            activitiesStatus: draft.activitiesStatus,
-            attendanceSituation: draft.attendanceSituation,
-            pedagogicalObservation: draft.pedagogicalObservation,
-            positiveNotes: draft.positiveNotes,
-            behaviors: draft.behaviors,
-          };
-      await councilFetch(`/api/class-councils/${councilId}/classes/${classId}/students/${enrollmentId}`, { method: "PATCH", body: JSON.stringify(payload) });
-      savedRef.current[enrollmentId] = JSON.stringify(draft);
-      if (sequence === sequenceRef.current || enrollmentId !== selectedId) setSaveState((current) => ({ ...current, [enrollmentId]: "saved" }));
-      return true;
-    } catch {
-      setSaveState((current) => ({ ...current, [enrollmentId]: "error" }));
-      return false;
-    }
-  }, [classId, councilId, initialData.readOnly, isFinalTerm, selectedId]);
+  const saveStudent = useCallback((enrollmentId: string) => {
+    if (initialData.readOnly) return Promise.resolve(true);
+    return autosave.save(
+      enrollmentId,
+      () => draftsRef.current[enrollmentId],
+      (patch) => councilFetch(`/api/class-councils/${councilId}/classes/${classId}/students/${enrollmentId}`, { method: "PATCH", body: JSON.stringify(patch) }),
+      (state) => setSaveState((current) => ({ ...current, [enrollmentId]: state })),
+    );
+  }, [autosave, classId, councilId, initialData.readOnly]);
 
   useEffect(() => {
-    if (!selectedId || initialData.readOnly) return;
-    const draft = drafts[selectedId];
-    if (!draft || savedRef.current[selectedId] === JSON.stringify(draft)) return;
-    setSaveState((current) => ({ ...current, [selectedId]: "saving" }));
-    const timer = window.setTimeout(() => void saveStudent(selectedId), 650);
+    if (!activeEnrollmentId || !activeDraft || initialData.readOnly || !autosave.hasPending(activeEnrollmentId, activeDraft)) return;
+    const timer = window.setTimeout(() => void saveStudent(activeEnrollmentId), 650);
     return () => window.clearTimeout(timer);
-  }, [drafts, initialData.readOnly, saveStudent, selectedId]);
+  }, [activeDraft, activeEnrollmentId, autosave, initialData.readOnly, saveStudent]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (Object.entries(draftsRef.current).some(([id, draft]) => savedRef.current[id] !== JSON.stringify(draft))) { event.preventDefault(); event.returnValue = ""; }
+      if (Object.entries(draftsRef.current).some(([id, draft]) => autosave.hasPending(id, draft))) { event.preventDefault(); event.returnValue = ""; }
     };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
-  }, []);
+  }, [autosave]);
 
   useEffect(() => {
     if (initialData.nextClass) router.prefetch(`/hub/conselhos/${councilId}/turmas/${initialData.nextClass.id}`);
   }, [councilId, initialData.nextClass, router]);
 
   function updateDraft(patch: Partial<StudentDraft>) {
-    if (!selected) return;
-    setDrafts((current) => ({
-      ...current,
-      [selected.enrollmentId]: {
-        ...current[selected.enrollmentId],
-        ...patch,
-        ...(shouldAutoMarkAsDiscussed(patch) ? { discussed: true } : {}),
-      },
-    }));
+    if (!activeEnrollmentId) return;
+    const current = draftsRef.current[activeEnrollmentId];
+    if (!current) return;
+    const draft = { ...current, ...patch, ...(shouldAutoMarkAsDiscussed(patch) ? { discussed: true } : {}) };
+    const next = { ...draftsRef.current, [activeEnrollmentId]: draft };
+    draftsRef.current = next;
+    setDrafts(next);
+    const state = autosave.hasPending(activeEnrollmentId, draft) ? "saving" : "idle";
+    setSaveState((all) => ({ ...all, [activeEnrollmentId]: state }));
   }
-  async function chooseStudent(id: string) { if (selectedId) await saveStudent(selectedId); setSelectedId(id); }
+  function chooseStudent(id: string) {
+    if (id === activeEnrollmentId) return;
+    setSelectedId(id);
+    if (activeEnrollmentId) {
+      void saveStudent(activeEnrollmentId).then((saved) => {
+        if (!saved) toast.error("Não foi possível salvar o estudante anterior. Volte ao registro para tentar novamente.");
+      });
+    }
+  }
   async function completeClass() {
     if (completing) return;
     setCompleting(true);

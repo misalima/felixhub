@@ -1547,6 +1547,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      complete_class_council_class: {
+        Args: { p_actor_id: string; p_class_id: string; p_council_id: string }
+        Returns: { id: string; status: string; completed_at: string }[]
+      }
       create_collective_school_occurrence: {
         Args: {
           p_actor_id: string
@@ -1597,6 +1601,10 @@ export type Database = {
         }[]
       }
       normalize_intervention_text: { Args: { value: string }; Returns: string }
+      read_council_academic_inputs: {
+        Args: { p_council_id: string; p_import_id: string }
+        Returns: Json
+      }
       read_dashboard_inputs: {
         Args: { p_council_id: string; p_students_only?: boolean; p_search?: string }
         Returns: Json

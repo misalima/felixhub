@@ -1,16 +1,17 @@
-import { filterActiveEnrollments } from "@/lib/class-council/activeImport";
 import { calculateStudentAlerts } from "@/lib/class-council/calculateAlerts";
 import { projectStudentFlow } from "@/lib/class-council/calculateFlow";
 import { resolveCouncilCriteria } from "@/lib/class-council/constants";
 import { evaluateFinalStudent } from "@/lib/class-council/finalCouncil";
+import { collectSupabasePages } from "@/lib/class-council/pagination";
 import { CouncilDomainError } from "@/lib/class-council/validation";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { listStudentOccurrencesForStudents } from "@/services/server/studentOccurrenceService";
+import { listStudentOccurrencesForStudents, listStudentOccurrenceSummaries } from "@/services/server/studentOccurrenceService";
 import { listInterventions } from "@/services/server/interventionService";
 import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, FinalResultOverride } from "@/types/class-council";
-import type { StudentCouncilHistoryItem, StudentProfileData } from "@/types/student-profile";
+import type { StudentCouncilHistoryItem, StudentProfileData, StudentRecordData, StudentRecordSections } from "@/types/student-profile";
 
 const MAX_BATCH_STUDENTS = 60;
+const ALL_SECTIONS: StudentRecordSections = { history: true, interventions: true, occurrences: true };
 
 function assertNoError(error: { message: string } | null) {
   if (error) throw new Error(error.message);
@@ -20,19 +21,46 @@ function numberOrNull(value: number | null | undefined) {
   return value === null || value === undefined ? null : Number(value);
 }
 
+function batchesOf<T>(items: T[], size: number) {
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size));
+}
+
+async function collectBatchedPages<Key, Row>(batches: Key[], fetchPage: (batch: Key, from: number, to: number) => Promise<Row[]>) {
+  const rows: Row[] = [];
+  for (const window of batchesOf(batches, 6)) {
+    const pages = await Promise.all(window.map((batch) => collectSupabasePages((from, to) => fetchPage(batch, from, to))));
+    for (const page of pages) rows.push(...page);
+  }
+  return rows;
+}
+
+function importBatches(items: Array<{ importId: string; enrollment: { id: string } }>) {
+  const byImport = new Map<string, string[]>();
+  for (const { importId, enrollment } of items) {
+    const ids = byImport.get(importId) ?? [];
+    ids.push(enrollment.id);
+    byImport.set(importId, ids);
+  }
+  return [...byImport].flatMap(([importId, ids]) => batchesOf(ids, 100).map((ids) => ({ importId, ids })));
+}
+
 export async function getCurrentClassStudentIds(classId: string): Promise<string[]> {
   const { data: councilClass, error: classError } = await supabaseAdmin.from("class_council_classes").select("id, council_id").eq("id", classId).maybeSingle();
   assertNoError(classError);
   if (!councilClass) throw new CouncilDomainError("Turma não encontrada.", 404, "not_found");
   const { data: council, error: councilError } = await supabaseAdmin.from("class_councils").select("current_import_id").eq("id", councilClass.council_id).is("archived_at", null).maybeSingle();
   assertNoError(councilError);
-  if (!council?.current_import_id) return [];
-  const { data: enrollments, error: enrollmentError } = await supabaseAdmin.from("class_council_enrollments").select("id, student_id, council_class_id").eq("council_class_id", classId);
-  assertNoError(enrollmentError);
-  if (!enrollments?.length) return [];
-  const { data: snapshots, error: snapshotError } = await supabaseAdmin.from("class_council_student_snapshots").select("enrollment_id, enrollment_status").eq("import_id", council.current_import_id).in("enrollment_id", enrollments.map((item) => item.id));
-  assertNoError(snapshotError);
-  return filterActiveEnrollments(enrollments, snapshots ?? []).map((item) => item.student_id);
+  const importId = council?.current_import_id;
+  if (!importId) return [];
+  return collectSupabasePages(async (from, to) => {
+    const { data, error } = await supabaseAdmin.from("class_council_enrollments")
+      .select("student_id, class_council_student_snapshots!inner()")
+      .eq("council_class_id", classId)
+      .eq("class_council_student_snapshots.import_id", importId)
+      .order("id").range(from, to);
+    assertNoError(error);
+    return (data ?? []).map(({ student_id }) => student_id);
+  });
 }
 
 export async function getStudentProfile(studentId: string): Promise<StudentProfileData> {
@@ -41,49 +69,54 @@ export async function getStudentProfile(studentId: string): Promise<StudentProfi
   return profiles[0];
 }
 
-export async function getStudentProfiles(studentIds: string[]): Promise<StudentProfileData[]> {
+export function getStudentProfiles(studentIds: string[]): Promise<StudentProfileData[]>;
+export function getStudentProfiles(studentIds: string[], sections: StudentRecordSections): Promise<StudentRecordData[]>;
+export async function getStudentProfiles(studentIds: string[], recordSections?: StudentRecordSections): Promise<StudentRecordData[]> {
+  const sections = recordSections ?? ALL_SECTIONS;
   const uniqueIds = [...new Set(studentIds)];
   if (!uniqueIds.length) return [];
   if (uniqueIds.length > MAX_BATCH_STUDENTS) throw new CouncilDomainError(`Selecione no máximo ${MAX_BATCH_STUDENTS} estudantes por relatório.`);
 
-  const [studentResponse, occurrenceMap, interventionReport] = await Promise.all([
+  const [studentResponse, occurrenceMap, occurrenceSummaries, interventionReport, interventionStatuses, enrollmentRows] = await Promise.all([
     supabaseAdmin.from("students").select("id, canonical_name, enrollment_number, current_situation, situation_updated_at").in("id", uniqueIds),
-    listStudentOccurrencesForStudents(uniqueIds),
-    listInterventions({ studentIds: uniqueIds, all: true, includeMetadata: false }),
+    sections.occurrences ? listStudentOccurrencesForStudents(uniqueIds) : null,
+    sections.occurrences ? null : listStudentOccurrenceSummaries(uniqueIds),
+    sections.interventions ? listInterventions({ studentIds: uniqueIds, all: true, includeMetadata: false, ...(!recordSections ? {} : { includeCouncilContext: false }) }) : null,
+    sections.interventions ? [] : collectSupabasePages(async (from, to) => {
+      const { data, error } = await supabaseAdmin.from("class_council_interventions").select("target_student_id, status").in("target_student_id", uniqueIds).order("id").range(from, to);
+      assertNoError(error);
+      return data ?? [];
+    }),
+    collectSupabasePages(async (from, to) => {
+      const { data, error } = await supabaseAdmin.from("class_council_enrollments")
+        .select("id, student_id, discussed, activities_status, attendance_situation, pedagogical_observation, positive_notes, final_result_override, next_year_notes, councilClass:class_council_classes!inner(id, display_name, official_code, grade_level, shift, council:class_councils!inner(id, school_year, term, meeting_date, status, current_import_id, criteria, consider_formative_itineraries))")
+        .in("student_id", uniqueIds)
+        .is("councilClass.council.archived_at", null)
+        .not("councilClass.council.current_import_id", "is", null)
+        .order("id").range(from, to);
+      assertNoError(error);
+      return data ?? [];
+    }),
   ]);
   assertNoError(studentResponse.error);
   const studentMap = new Map((studentResponse.data ?? []).map((student) => [student.id, student]));
   const orderedStudents = uniqueIds.flatMap((studentId) => studentMap.has(studentId) ? [studentMap.get(studentId)!] : []);
   if (!orderedStudents.length) return [];
 
-  const { data: enrollmentRows, error: enrollmentError } = await supabaseAdmin
-    .from("class_council_enrollments")
-    .select("id, student_id, council_class_id, discussed, activities_status, attendance_situation, pedagogical_observation, positive_notes, final_result_override, next_year_notes")
-    .in("student_id", orderedStudents.map((student) => student.id));
-  assertNoError(enrollmentError);
-  const enrollmentClassIds = [...new Set((enrollmentRows ?? []).map((item) => item.council_class_id))];
-
-  const classRows = enrollmentClassIds.length ? await supabaseAdmin.from("class_council_classes").select("id, council_id, display_name, official_code, grade_level, shift").in("id", enrollmentClassIds) : { data: [], error: null };
-  assertNoError(classRows.error);
-  const councilIds = [...new Set((classRows.data ?? []).map((item) => item.council_id))];
-  const councilRows = councilIds.length ? await supabaseAdmin.from("class_councils").select("id, school_year, term, meeting_date, status, current_import_id, criteria, consider_formative_itineraries").in("id", councilIds).not("current_import_id", "is", null).is("archived_at", null) : { data: [], error: null };
-  assertNoError(councilRows.error);
-
-  const classMap = new Map((classRows.data ?? []).map((item) => [item.id, item]));
-  const councilMap = new Map((councilRows.data ?? []).map((item) => [item.id, item]));
-  const candidates = (enrollmentRows ?? []).flatMap((enrollment) => {
-    const councilClass = classMap.get(enrollment.council_class_id);
-    const council = councilClass ? councilMap.get(councilClass.council_id) : null;
-    return councilClass && council?.current_import_id ? [{ enrollment, councilClass, council, importId: council.current_import_id }] : [];
+  const candidates = enrollmentRows.flatMap((enrollment) => {
+    const { councilClass } = enrollment;
+    const council = councilClass?.council;
+    return council?.current_import_id ? [{ enrollment, councilClass, council, importId: council.current_import_id }] : [];
   });
 
-  const candidateEnrollmentIds = candidates.map((item) => item.enrollment.id);
-  const importIds = [...new Set(candidates.map((item) => item.importId))];
-  const snapshotResponse = candidateEnrollmentIds.length && importIds.length
-    ? await supabaseAdmin.from("class_council_student_snapshots").select("enrollment_id, import_id, imported_name, attendance_rate, enrollment_status, race_color, pcd_status").in("enrollment_id", candidateEnrollmentIds).in("import_id", importIds)
-    : { data: [], error: null };
-  assertNoError(snapshotResponse.error);
-  const snapshotMap = new Map((snapshotResponse.data ?? []).map((item) => [`${item.enrollment_id}:${item.import_id}`, item]));
+  const snapshots = await collectBatchedPages(importBatches(candidates), async ({ importId, ids }, from, to) => {
+    const { data, error } = await supabaseAdmin.from("class_council_student_snapshots")
+      .select("enrollment_id, import_id, imported_name, attendance_rate, enrollment_status, race_color, pcd_status")
+      .eq("import_id", importId).in("enrollment_id", ids).order("id").range(from, to);
+    assertNoError(error);
+    return data ?? [];
+  });
+  const snapshotMap = new Map(snapshots.map((item) => [`${item.enrollment_id}:${item.import_id}`, item]));
   const activeCandidates = candidates.flatMap((candidate) => {
     const snapshot = snapshotMap.get(`${candidate.enrollment.id}:${candidate.importId}`);
     return snapshot ? [{ ...candidate, snapshot }] : [];
@@ -91,49 +124,89 @@ export async function getStudentProfiles(studentIds: string[]): Promise<StudentP
 
   const activeEnrollmentIds = activeCandidates.map((item) => item.enrollment.id);
   const activeClassIds = [...new Set(activeCandidates.map((item) => item.councilClass.id))];
-  const activeImportIds = [...new Set(activeCandidates.map((item) => item.importId))];
-  const [subjectResponse, resultResponse, behaviorResponse, adjustmentResponse] = await Promise.all([
-    activeClassIds.length ? supabaseAdmin.from("class_council_subjects").select("id, council_class_id, display_name, teacher_name").in("council_class_id", activeClassIds) : Promise.resolve({ data: [], error: null }),
-    activeEnrollmentIds.length && activeImportIds.length ? supabaseAdmin.from("class_council_results").select("enrollment_id, import_id, subject_id, term, grade, grade_marker, absences").in("enrollment_id", activeEnrollmentIds).in("import_id", activeImportIds) : Promise.resolve({ data: [], error: null }),
-    activeEnrollmentIds.length ? supabaseAdmin.from("class_council_behaviors").select("id, enrollment_id, category, description").in("enrollment_id", activeEnrollmentIds).order("created_at") : Promise.resolve({ data: [], error: null }),
-    activeEnrollmentIds.length ? supabaseAdmin.from("class_council_grade_adjustments").select("enrollment_id, subject_id, adjustment_type").in("enrollment_id", activeEnrollmentIds) : Promise.resolve({ data: [], error: null }),
+  const enrollmentBatches = batchesOf(activeEnrollmentIds, 100);
+  const [subjects, resultsRows, behaviors, adjustments] = await Promise.all([
+    sections.history ? collectBatchedPages(batchesOf(activeClassIds, 100), async (ids, from, to) => {
+      const { data, error } = await supabaseAdmin.from("class_council_subjects").select("id, display_name, teacher_name").in("council_class_id", ids).order("id").range(from, to);
+      assertNoError(error);
+      return data ?? [];
+    }) : [],
+    sections.history ? collectBatchedPages(importBatches(activeCandidates), async ({ importId, ids }, from, to) => {
+      const { data, error } = await supabaseAdmin.from("class_council_results")
+        .select("enrollment_id, import_id, subject_id, term, grade, grade_marker, absences")
+        .eq("import_id", importId).in("enrollment_id", ids).order("id").range(from, to);
+      assertNoError(error);
+      return data ?? [];
+    }) : [],
+    collectBatchedPages<string[], { enrollment_id: string; detail: StudentCouncilHistoryItem["behaviors"][number] | null }>(enrollmentBatches, async (ids, from, to) => {
+      if (!sections.history) {
+        const { data, error } = await supabaseAdmin.from("class_council_behaviors").select("enrollment_id").in("enrollment_id", ids).order("id").range(from, to);
+        assertNoError(error);
+        return (data ?? []).map(({ enrollment_id }) => ({ enrollment_id, detail: null }));
+      }
+      const { data, error } = await supabaseAdmin.from("class_council_behaviors").select("id, enrollment_id, category, description")
+        .in("enrollment_id", ids).order("created_at").order("id").range(from, to);
+      assertNoError(error);
+      return (data ?? []).map(({ enrollment_id, id, category, description }) => ({ enrollment_id, detail: { id, category: category as BehaviorCategory, description } }));
+    }),
+    sections.history ? collectBatchedPages(batchesOf(activeCandidates.filter(({ council }) => council.term === 4).map(({ enrollment }) => enrollment.id), 100), async (ids, from, to) => {
+      const { data, error } = await supabaseAdmin.from("class_council_grade_adjustments").select("enrollment_id, subject_id, adjustment_type")
+        .in("enrollment_id", ids).order("id").range(from, to);
+      assertNoError(error);
+      return data ?? [];
+    }) : [],
   ]);
-  for (const response of [subjectResponse, resultResponse, behaviorResponse, adjustmentResponse]) assertNoError(response.error);
   const adjustmentsByEnrollment = new Map<string, string[]>();
   const allowFinalByEnrollment = new Map<string, string[]>();
-  for (const item of adjustmentResponse.data ?? []) {
+  for (const item of adjustments) {
     const target = item.adjustment_type === "allow_final_exam" ? allowFinalByEnrollment : adjustmentsByEnrollment;
     const current = target.get(item.enrollment_id) ?? [];
     current.push(item.subject_id);
     target.set(item.enrollment_id, current);
   }
 
-  const subjectMap = new Map((subjectResponse.data ?? []).map((item) => [item.id, item]));
-  const resultsByEnrollmentImport = new Map<string, typeof resultResponse.data>();
-  for (const result of resultResponse.data ?? []) {
+  const subjectMap = new Map(subjects.map((item) => [item.id, item]));
+  const resultsByEnrollmentImport = new Map<string, typeof resultsRows>();
+  for (const result of resultsRows) {
     const key = `${result.enrollment_id}:${result.import_id}`;
     const current = resultsByEnrollmentImport.get(key) ?? [];
     current.push(result);
     resultsByEnrollmentImport.set(key, current);
   }
-  const behaviorsByEnrollment = new Map<string, typeof behaviorResponse.data>();
-  for (const behavior of behaviorResponse.data ?? []) {
+  const behaviorsByEnrollment = new Map<string, typeof behaviors>();
+  for (const behavior of behaviors) {
     const current = behaviorsByEnrollment.get(behavior.enrollment_id) ?? [];
     current.push(behavior);
     behaviorsByEnrollment.set(behavior.enrollment_id, current);
   }
   const interventionsByStudent = new Map<string, StudentProfileData["interventions"]>();
-  for (const intervention of interventionReport.items) {
+  for (const intervention of interventionReport?.items ?? []) {
     if (!intervention.student) continue;
     const current = interventionsByStudent.get(intervention.student.id) ?? [];
     current.push(intervention);
     interventionsByStudent.set(intervention.student.id, current);
   }
+  const interventionCounts = new Map<string, { total: number; open: number }>();
+  for (const item of interventionStatuses) {
+    if (!item.target_student_id) continue;
+    const counts = interventionCounts.get(item.target_student_id) ?? { total: 0, open: 0 };
+    counts.total += 1;
+    counts.open += Number(item.status === "pending" || item.status === "in_progress");
+    interventionCounts.set(item.target_student_id, counts);
+  }
+  const candidatesByStudent = new Map<string, typeof activeCandidates>();
+  for (const candidate of activeCandidates) {
+    const items = candidatesByStudent.get(candidate.enrollment.student_id) ?? [];
+    items.push(candidate);
+    candidatesByStudent.set(candidate.enrollment.student_id, items);
+  }
 
   return orderedStudents.map((student) => {
     const studentInterventions = interventionsByStudent.get(student.id) ?? [];
-    const occurrences = occurrenceMap.get(student.id) ?? [];
-    const history: StudentCouncilHistoryItem[] = activeCandidates.filter((candidate) => candidate.enrollment.student_id === student.id).map(({ enrollment, councilClass, council, importId, snapshot }) => {
+    const occurrences = occurrenceMap?.get(student.id) ?? [];
+    const studentCandidates = candidatesByStudent.get(student.id) ?? [];
+    studentCandidates.sort((a, b) => b.council.school_year - a.council.school_year || b.council.term - a.council.term || b.council.meeting_date.localeCompare(a.council.meeting_date));
+    const history: StudentCouncilHistoryItem[] = (sections.history ? studentCandidates : []).map(({ enrollment, councilClass, council, importId, snapshot }) => {
       const gradeLevel: 1 | 2 | 3 | null = councilClass.grade_level === 1 || councilClass.grade_level === 2 || councilClass.grade_level === 3 ? councilClass.grade_level : null;
       const attendanceRate = numberOrNull(snapshot.attendance_rate);
       const results = (resultsByEnrollmentImport.get(`${enrollment.id}:${importId}`) ?? []).filter((item) => item.term <= council.term).map((item) => ({ subjectId: item.subject_id, subjectName: subjectMap.get(item.subject_id)?.display_name ?? "Disciplina", teacherName: subjectMap.get(item.subject_id)?.teacher_name ?? null, term: item.term, grade: numberOrNull(item.grade), gradeMarker: item.grade_marker, absences: item.absences })).sort((a, b) => a.subjectName.localeCompare(b.subjectName, "pt-BR") || a.term - b.term);
@@ -192,21 +265,28 @@ export async function getStudentProfiles(studentIds: string[]): Promise<StudentP
         projection,
         finalEvaluation,
         results,
-        behaviors: (behaviorsByEnrollment.get(enrollment.id) ?? []).map((item) => ({ id: item.id, category: item.category as BehaviorCategory, description: item.description })),
+        behaviors: (behaviorsByEnrollment.get(enrollment.id) ?? []).flatMap(({ detail }) => detail ? [detail] : []),
         interventions: studentInterventions.filter((item) => item.origin?.councilId === council.id).map((item) => ({ id: item.id, description: item.description, responsibleName: item.responsibleName, dueDate: item.dueDate, status: item.status, outcome: item.outcome, cancellationReason: item.cancellationReason })),
       };
-    }).sort((a, b) => b.council.schoolYear - a.council.schoolYear || b.council.term - a.council.term || b.council.meetingDate.localeCompare(a.council.meetingDate));
-    return buildProfile(student, history, studentInterventions, occurrences);
+    });
+    const latestCandidate = studentCandidates[0];
+    const counts = interventionCounts.get(student.id);
+    return {
+      student: { id: student.id, name: student.canonical_name, enrollmentNumber: student.enrollment_number, currentSituation: student.current_situation as AttendanceSituation, situationUpdatedAt: student.situation_updated_at },
+      latest: !recordSections ? (history[0] ?? null) : latestCandidate ? {
+        class: { name: latestCandidate.councilClass.display_name },
+        snapshot: { attendanceRate: numberOrNull(latestCandidate.snapshot.attendance_rate) },
+      } : null,
+      history,
+      interventions: studentInterventions,
+      occurrences,
+      summary: {
+        councils: studentCandidates.length,
+        behaviorRecords: studentCandidates.reduce((total, { enrollment }) => total + (behaviorsByEnrollment.get(enrollment.id)?.length ?? 0), 0),
+        interventions: counts?.total ?? studentInterventions.length,
+        openInterventions: counts?.open ?? studentInterventions.filter((item) => item.status === "pending" || item.status === "in_progress").length,
+        occurrences: occurrenceSummaries?.get(student.id)?.count ?? occurrences.length,
+      },
+    };
   });
-}
-
-function buildProfile(student: { id: string; canonical_name: string; enrollment_number: string; current_situation: string; situation_updated_at: string | null }, history: StudentCouncilHistoryItem[], interventions: StudentProfileData["interventions"], occurrences: StudentProfileData["occurrences"]): StudentProfileData {
-  return {
-    student: { id: student.id, name: student.canonical_name, enrollmentNumber: student.enrollment_number, currentSituation: student.current_situation as AttendanceSituation, situationUpdatedAt: student.situation_updated_at },
-    latest: history[0] ?? null,
-    history,
-    interventions,
-    occurrences,
-    summary: { councils: history.length, behaviorRecords: history.reduce((total, item) => total + item.behaviors.length, 0), interventions: interventions.length, openInterventions: interventions.filter((item) => item.status === "pending" || item.status === "in_progress").length, occurrences: occurrences.length },
-  };
 }

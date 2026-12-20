@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { assertClassCanComplete, assertCouncilCanComplete, assertCouncilCanReopen, assertImportCanActivate, findNextOpenClass } from "./stateRules";
+import { assertCouncilCanComplete, assertCouncilCanReopen, assertImportCanActivate, findNextOpenClass } from "./stateRules";
 
 describe("transições protegidas", () => {
-  it("bloqueia turma sem participante", () => expect(() => assertClassCanComplete(0)).toThrow(/participante/i));
-  it("aceita turma com participante", () => expect(() => assertClassCanComplete(1)).not.toThrow());
   it("bloqueia conselho com turma pendente", () => expect(() => assertCouncilCanComplete({ hasCurrentImport: true, classStatuses: ["completed", "in_progress"] })).toThrow(/todas as turmas/i));
   it("bloqueia conselho sem importação", () => expect(() => assertCouncilCanComplete({ hasCurrentImport: false, classStatuses: ["completed"] })).toThrow(/importação/i));
   it("permite reabrir apenas conselho concluído", () => {

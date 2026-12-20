@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { filterActiveEnrollments } from "@/lib/class-council/activeImport";
 import { calculateStudentAlerts, compareStudentPriority } from "@/lib/class-council/calculateAlerts";
@@ -14,7 +15,7 @@ import { parsePerformanceReport } from "@/lib/class-council/parsePerformanceRepo
 import { isPcdStatus } from "@/lib/class-council/normalize";
 import { hasPedagogicalContent } from "@/lib/class-council/studentRecord";
 import { CouncilDomainError, optionalText } from "@/lib/class-council/validation";
-import { assertClassCanComplete, assertCouncilCanComplete, assertCouncilCanReopen, findNextOpenClass } from "@/lib/class-council/stateRules";
+import { assertCouncilCanComplete, assertCouncilCanReopen, findNextOpenClass } from "@/lib/class-council/stateRules";
 import { downloadImportFile } from "@/services/server/classCouncilImportService";
 import { listStudentOccurrenceSummaries } from "@/services/server/studentOccurrenceService";
 import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, CouncilClassOption, FinalCouncilSummary, FinalResultOverride, FinalStudentEvaluation, InterventionStatus } from "@/types/class-council";
@@ -30,6 +31,37 @@ type CouncilEnrollmentRow = Pick<Database["public"]["Tables"]["class_council_enr
 };
 type CouncilSnapshotRow = Pick<Database["public"]["Tables"]["class_council_student_snapshots"]["Row"], "enrollment_id" | "attendance_rate" | "imported_name" | "report_position" | "enrollment_status">;
 type CouncilResultRow = Pick<Database["public"]["Tables"]["class_council_results"]["Row"], "enrollment_id" | "subject_id" | "term" | "grade" | "grade_marker" | "absences">;
+type AcademicResult = Omit<CouncilResultRow, "absences">;
+type CouncilAcademicInputs = {
+  council: Pick<Database["public"]["Tables"]["class_councils"]["Row"], "term" | "criteria" | "consider_formative_itineraries"> | null;
+  classes: Array<{ id: string; grade_level: number | null }>;
+  enrollments: Array<CouncilEnrollmentRow & Omit<CouncilSnapshotRow, "enrollment_id">>;
+  subjects: Array<Pick<Database["public"]["Tables"]["class_council_subjects"]["Row"], "id" | "council_class_id" | "display_name" | "teacher_name">>;
+  adjustments: Awaited<ReturnType<typeof listCouncilGradeAdjustments>>;
+  results: Array<[string, string, number, number | null, string | null]>;
+};
+
+function isMissingRpc(error: { code: string } | null) {
+  return error?.code === "PGRST202" || error?.code === "42883";
+}
+
+async function readCouncilAcademicInputs(councilId: string, importId: string) {
+  const { data, error } = await supabaseAdmin.rpc("read_council_academic_inputs", { p_council_id: councilId, p_import_id: importId });
+  if (isMissingRpc(error)) return null;
+  assertNoError(error);
+  const input = data as unknown as CouncilAcademicInputs;
+  if (!input.council) throw new CouncilDomainError("Importação do Conselho não encontrada.", 404, "not_found");
+  return {
+    ...input,
+    council: input.council,
+    snapshotRows: input.enrollments.map(({ id, imported_name, attendance_rate, enrollment_status, report_position }) => ({
+      enrollment_id: id, imported_name, attendance_rate, enrollment_status, report_position,
+    })),
+    resultRows: input.results.map(([enrollment_id, subject_id, term, grade, grade_marker]): AcademicResult => ({
+      enrollment_id, subject_id, term, grade, grade_marker,
+    })),
+  };
+}
 
 async function listCouncilEnrollments(classIds: string[]): Promise<CouncilEnrollmentRow[]> {
   if (!classIds.length) return [];
@@ -281,17 +313,52 @@ export async function listCouncilClassOptions(councilId: string): Promise<Counci
   assertNoError(councilError);
   if (!council) throw new CouncilDomainError("Conselho não encontrado.", 404, "not_found");
   if (!council.current_import_id) return [];
+  return listImportClassOptions(councilId, council.current_import_id);
+}
 
+async function listImportClassOptions(councilId: string, importId: string): Promise<CouncilClassOption[]> {
   // Match the overview: a class is available if any enrollment has a snapshot in the current import.
   const { data, error } = await supabaseAdmin
     .from("class_council_classes")
     .select("id, official_code, display_name, class_council_enrollments!inner(id, class_council_student_snapshots!inner())")
     .eq("council_id", councilId)
-    .eq("class_council_enrollments.class_council_student_snapshots.import_id", council.current_import_id)
+    .eq("class_council_enrollments.class_council_student_snapshots.import_id", importId)
     .limit(1, { referencedTable: "class_council_enrollments" })
     .order("display_name");
   assertNoError(error);
   return (data ?? []).map(({ id, official_code, display_name }) => ({ id, official_code, display_name }));
+}
+
+async function loadOverviewAcademics(councilId: string, classIds: string[], importId: string, term: number, includeReportData: boolean) {
+  if (!includeReportData) {
+    const input = await readCouncilAcademicInputs(councilId, importId);
+    if (input) return {
+      activeEnrollments: input.enrollments,
+      snapshotRows: input.snapshotRows,
+      resultRows: input.resultRows,
+      subjects: input.subjects,
+      adjustmentRows: input.adjustments,
+      behaviorRows: [],
+    };
+  }
+  return loadLegacyOverviewAcademics(classIds, importId, term, includeReportData);
+}
+
+async function loadLegacyOverviewAcademics(classIds: string[], importId: string, term: number, includeReportData: boolean) {
+  const [enrollments, snapshotRows, resultRows, subjectResponse] = await Promise.all([
+    listCouncilEnrollments(classIds),
+    listImportSnapshots(importId),
+    listImportResults(importId, undefined, term),
+    supabaseAdmin.from("class_council_subjects").select("id, council_class_id, display_name, teacher_name").in("council_class_id", classIds),
+  ]);
+  assertNoError(subjectResponse.error);
+  const activeEnrollments = filterActiveEnrollments(enrollments, snapshotRows);
+  const activeIds = activeEnrollments.map(({ id }) => id);
+  const [behaviorRows, adjustmentRows] = await Promise.all([
+    includeReportData ? listCouncilBehaviors(activeIds) : [],
+    term === 4 ? listCouncilGradeAdjustments(activeIds) : [],
+  ]);
+  return { activeEnrollments, snapshotRows, resultRows, subjects: subjectResponse.data ?? [], adjustmentRows, behaviorRows };
 }
 
 export async function getCouncilOverview(councilId: string, { includeReportData = true } = {}) {
@@ -337,27 +404,18 @@ export async function getCouncilOverview(councilId: string, { includeReportData 
     };
   }
 
-  const [enrollments, snapshotRows, resultRows, subjectResponse, interventionResponse, participantResponse, occurrenceSummaries] = await Promise.all([
-    listCouncilEnrollments(classIds),
-    listImportSnapshots(council.current_import_id),
-    listImportResults(council.current_import_id, undefined, council.term),
-    supabaseAdmin.from("class_council_subjects").select("id, council_class_id, display_name, teacher_name").in("council_class_id", classIds),
+  const [{ activeEnrollments, snapshotRows, resultRows, subjects: subjectRows, behaviorRows, adjustmentRows }, interventionResponse, participantResponse, occurrenceSummaries] = await Promise.all([
+    loadOverviewAcademics(councilId, classIds, council.current_import_id, council.term, includeReportData),
     supabaseAdmin.from("class_council_interventions").select("id, status, description, responsible_name, due_date, origin_class_id, origin_enrollment_id, target_type").eq("origin_council_id", councilId).in("status", ["pending", "in_progress"]),
     includeReportData ? supabaseAdmin.from("class_council_participants").select("council_class_id, name, role_or_subject, position").in("council_class_id", classIds).order("position") : { data: [], error: null },
     listStudentOccurrenceSummaries(undefined, council.school_year),
   ]);
-  for (const response of [subjectResponse, interventionResponse, participantResponse]) assertNoError(response.error);
+  for (const response of [interventionResponse, participantResponse]) assertNoError(response.error);
 
   const snapshots = new Map(snapshotRows.map((item) => [item.enrollment_id, {
     ...item,
     attendance_rate: item.attendance_rate === null ? null : Number(item.attendance_rate),
   }]));
-  const activeEnrollments = filterActiveEnrollments(enrollments, snapshotRows);
-  const activeEnrollmentIds = activeEnrollments.map((enrollment) => enrollment.id);
-  const [behaviorRows, adjustmentRows] = await Promise.all([
-    includeReportData ? listCouncilBehaviors(activeEnrollmentIds) : Promise.resolve([]),
-    council.term === 4 ? listCouncilGradeAdjustments(activeEnrollmentIds) : Promise.resolve([]),
-  ]);
   const { approveByEnrollment: adjustmentsByEnrollment, allowFinalByEnrollment } = groupGradeAdjustments(adjustmentRows);
   const behaviorsByEnrollment = new Map<string, typeof behaviorRows>();
   for (const behavior of behaviorRows) {
@@ -387,7 +445,7 @@ export async function getCouncilOverview(councilId: string, { includeReportData 
   const classById = new Map((classes ?? []).map((item) => [item.id, item]));
   const classNames = new Map((classes ?? []).map((item) => [item.id, item.display_name]));
   const classGradeLevels = new Map((classes ?? []).map((item) => [item.id, item.grade_level as 1 | 2 | 3 | null]));
-  const subjects = new Map((subjectResponse.data ?? []).map((subject) => [subject.id, subject]));
+  const subjects = new Map(subjectRows.map((subject) => [subject.id, subject]));
   const gradeAdjustmentItems: Array<{
     classId: string;
     className: string;
@@ -610,7 +668,7 @@ export async function getCouncilOverview(councilId: string, { includeReportData 
     },
     finalSummary,
     gradeAdjustmentItems,
-    subjectTeachers: Object.fromEntries((subjectResponse.data ?? []).map((subject) => [subject.id, subject.teacher_name])),
+    subjectTeachers: Object.fromEntries(subjectRows.map((subject) => [subject.id, subject.teacher_name])),
     studentDetails: studentDetails.sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
     interventionDetails: (interventionResponse.data ?? []).map((intervention) => ({
       ...intervention,
@@ -696,48 +754,41 @@ export async function archiveCouncil(councilId: string, actorId: string) {
   return data;
 }
 
-function computeOtherClassesFlowBaselineFromData({
-  otherClasses,
-  otherEnrollments,
+type ClassFlowCounts = { eligible: number; flowApproved: number; noResult: number };
+
+function computeClassFlowCounts({
+  classes,
+  activeEnrollments,
   snapshots,
-  otherSubjects,
-  allImportResults,
+  subjects,
+  resultRows,
   adjustmentRows,
   considerFormativeItineraries,
   criteria,
 }: {
-  otherClasses: Array<{ id: string; grade_level: number | null }>;
-  otherEnrollments: CouncilEnrollmentRow[];
+  classes: Array<{ id: string; grade_level: number | null }>;
+  activeEnrollments: CouncilEnrollmentRow[];
   snapshots: CouncilSnapshotRow[];
-  otherSubjects: Array<{ id: string; display_name: string }>;
-  allImportResults: CouncilResultRow[];
+  subjects: Array<{ id: string; display_name: string }>;
+  resultRows: AcademicResult[];
   adjustmentRows: Array<{ enrollment_id: string; subject_id: string; adjustment_type: string }>;
   considerFormativeItineraries: boolean;
   criteria: CouncilCriteria;
 }) {
-  if (!otherClasses.length) {
-    return { otherEligible: 0, otherFlowApproved: 0, otherNoResult: 0 };
-  }
-  const activeEnrollments = filterActiveEnrollments(otherEnrollments, snapshots);
-  if (!activeEnrollments.length) {
-    return { otherEligible: 0, otherFlowApproved: 0, otherNoResult: 0 };
-  }
-  const gradeLevelByClassId = new Map(otherClasses.map((item) => [item.id, item.grade_level as 1 | 2 | 3 | null]));
+  const gradeLevelByClassId = new Map(classes.map((item) => [item.id, item.grade_level as 1 | 2 | 3 | null]));
   const enrollmentIdSet = new Set(activeEnrollments.map((item) => item.id));
   const snapshotByEnrollment = new Map(snapshots.map((item) => [item.enrollment_id, item]));
-  const subjectNameById = new Map(otherSubjects.map((item) => [item.id, item.display_name]));
-  const resultsByEnrollment = new Map<string, CouncilResultRow[]>();
-  for (const row of allImportResults) {
+  const subjectNameById = new Map(subjects.map((item) => [item.id, item.display_name]));
+  const resultsByEnrollment = new Map<string, AcademicResult[]>();
+  for (const row of resultRows) {
     if (!enrollmentIdSet.has(row.enrollment_id)) continue;
     const list = resultsByEnrollment.get(row.enrollment_id) ?? [];
     list.push(row);
     resultsByEnrollment.set(row.enrollment_id, list);
   }
-  const { approveByEnrollment: otherAdjustmentsByEnrollment, allowFinalByEnrollment: otherAllowFinalByEnrollment } = groupGradeAdjustments(adjustmentRows);
+  const { approveByEnrollment, allowFinalByEnrollment } = groupGradeAdjustments(adjustmentRows);
 
-  let otherEligible = 0;
-  let otherFlowApproved = 0;
-  let otherNoResult = 0;
+  const totals = new Map<string, ClassFlowCounts>();
   for (const enrollment of activeEnrollments) {
     const snapshot = snapshotByEnrollment.get(enrollment.id);
     const evaluation = evaluateFinalStudent(
@@ -747,8 +798,8 @@ function computeOtherClassesFlowBaselineFromData({
         enrollmentStatus: snapshot?.enrollment_status ?? null,
         attendanceSituation: enrollment.students.current_situation as AttendanceSituation,
         finalResultOverride: enrollment.final_result_override as FinalResultOverride | null,
-        manualAdjustmentSubjectIds: otherAdjustmentsByEnrollment.get(enrollment.id) ?? [],
-        manualAllowFinalExamSubjectIds: otherAllowFinalByEnrollment.get(enrollment.id) ?? [],
+        manualAdjustmentSubjectIds: approveByEnrollment.get(enrollment.id) ?? [],
+        manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
         results: (resultsByEnrollment.get(enrollment.id) ?? []).map((item) => ({
           subjectId: item.subject_id,
           subjectName: subjectNameById.get(item.subject_id) ?? "Disciplina",
@@ -759,11 +810,63 @@ function computeOtherClassesFlowBaselineFromData({
       },
       { considerFormativeItineraries, criteria },
     );
-    if (evaluation.countsInFlowDenominator) otherEligible += 1;
-    if (evaluation.countsAsFlowApproved) otherFlowApproved += 1;
-    if (evaluation.status === "no_result") otherNoResult += 1;
+    const classId = enrollment.council_class_id;
+    const count = totals.get(classId) ?? { eligible: 0, flowApproved: 0, noResult: 0 };
+    count.eligible += Number(evaluation.countsInFlowDenominator);
+    count.flowApproved += Number(evaluation.countsAsFlowApproved);
+    count.noResult += Number(evaluation.status === "no_result");
+    totals.set(classId, count);
   }
-  return { otherEligible, otherFlowApproved, otherNoResult };
+  return Object.fromEntries(totals);
+}
+
+async function readCouncilFlowCounts(councilId: string, importId: string) {
+  const input = await readCouncilAcademicInputs(councilId, importId);
+  if (input) return computeClassFlowCounts({
+    classes: input.classes, activeEnrollments: input.enrollments, snapshots: input.snapshotRows,
+    subjects: input.subjects, resultRows: input.resultRows, adjustmentRows: input.adjustments,
+    considerFormativeItineraries: input.council.consider_formative_itineraries,
+    criteria: resolveCouncilCriteria(input.council.criteria),
+  });
+
+  const [council, classes] = await Promise.all([
+    supabaseAdmin.from("class_councils").select("criteria, consider_formative_itineraries").eq("id", councilId).is("archived_at", null).maybeSingle(),
+    supabaseAdmin.from("class_council_classes").select("id, grade_level").eq("council_id", councilId),
+  ]);
+  assertNoError(council.error);
+  assertNoError(classes.error);
+  if (!council.data) throw new CouncilDomainError("Conselho não encontrado.", 404, "not_found");
+  const classRows = classes.data ?? [];
+  if (!classRows.length) return {};
+  const inputLegacy = await loadLegacyOverviewAcademics(classRows.map(({ id }) => id), importId, 4, false);
+  return computeClassFlowCounts({
+    ...inputLegacy, classes: classRows, snapshots: inputLegacy.snapshotRows,
+    considerFormativeItineraries: council.data.consider_formative_itineraries,
+    criteria: resolveCouncilCriteria(council.data.criteria),
+  });
+}
+
+const readCachedCouncilFlowCounts = unstable_cache(
+  (councilId: string, importId: string, _revision: string) => readCouncilFlowCounts(councilId, importId),
+  ["class-council-final-flow-counts"],
+  { revalidate: 300 },
+);
+
+async function getOtherClassesFlowBaseline(councilId: string, importId: string, ownClassId: string) {
+  const { data, error } = await supabaseAdmin.rpc("read_dashboard_overview_context");
+  type FlowRevisionContext = { periods: Array<{ councilId: string; importId: string }>; revision: string | null };
+  if (!isMissingRpc(error)) assertNoError(error);
+  const context = data as unknown as FlowRevisionContext | null;
+  const revision = context?.periods.some((period) => period.councilId === councilId && period.importId === importId) ? context.revision : null;
+  const totals = revision ? await readCachedCouncilFlowCounts(councilId, importId, revision) : await readCouncilFlowCounts(councilId, importId);
+  const baseline = { otherEligible: 0, otherFlowApproved: 0, otherNoResult: 0 };
+  for (const [classId, count] of Object.entries(totals)) {
+    if (classId === ownClassId) continue;
+    baseline.otherEligible += count.eligible;
+    baseline.otherFlowApproved += count.flowApproved;
+    baseline.otherNoResult += count.noResult;
+  }
+  return baseline;
 }
 
 export async function getClassWorkspace(councilId: string, classId: string) {
@@ -790,68 +893,36 @@ export async function getClassWorkspace(councilId: string, classId: string) {
   if (!councilClass) throw new CouncilDomainError("Turma não encontrada.", 404, "not_found");
 
   const enrollmentIds = (enrollmentResponse.data ?? []).map((item) => item.id);
-  const classEnrollmentIdSet = new Set(enrollmentIds);
   const isFinalTerm = council.term === 4;
-  const otherClassIds = (classNavigationResponse.data ?? []).filter((item) => item.id !== classId).map((item) => item.id);
 
   const [
     snapshotResponse,
-    fetchedResults,
+    resultRows,
     subjectResponse,
     participantResponse,
     behaviorResponse,
     interventionResponse,
-    activeClassResponse,
-    allImportSnapshots,
-    otherEnrollments,
-    otherSubjectsResponse,
+    activeClasses,
+    classGradeAdjustmentRows,
+    schoolFlowBaseline,
   ] = await Promise.all([
     supabaseAdmin.from("class_council_student_snapshots").select("enrollment_id, imported_name, attendance_rate, enrollment_status, race_color, pcd_status, report_position").eq("import_id", council.current_import_id).in("enrollment_id", enrollmentIds),
-    isFinalTerm
-      ? listImportResults(council.current_import_id, undefined, council.term)
-      : listImportResults(council.current_import_id, enrollmentIds, council.term),
+    listImportResults(council.current_import_id, enrollmentIds, council.term),
     supabaseAdmin.from("class_council_subjects").select("id, display_name, normalized_name, teacher_name").eq("council_class_id", classId).order("display_name"),
     supabaseAdmin.from("class_council_participants").select("id, name, role_or_subject, position").eq("council_class_id", classId).order("position"),
     supabaseAdmin.from("class_council_behaviors").select("id, enrollment_id, category, description").in("enrollment_id", enrollmentIds),
     supabaseAdmin.from("class_council_interventions").select("id, origin_enrollment_id, target_type, description, responsible_name, due_date, status, outcome, cancellation_reason").eq("origin_class_id", classId).order("created_at"),
-    isFinalTerm
-      ? Promise.resolve({ data: null, error: null })
-      : supabaseAdmin.from("class_council_student_snapshots").select("class_council_enrollments!inner(council_class_id)").eq("import_id", council.current_import_id),
-    isFinalTerm ? listImportSnapshots(council.current_import_id) : Promise.resolve([]),
-    isFinalTerm && otherClassIds.length ? listCouncilEnrollments(otherClassIds) : Promise.resolve([]),
-    isFinalTerm && otherClassIds.length
-      ? supabaseAdmin.from("class_council_subjects").select("id, display_name").in("council_class_id", otherClassIds)
-      : Promise.resolve({ data: [], error: null }),
+    listImportClassOptions(councilId, currentImportId),
+    isFinalTerm ? listCouncilGradeAdjustments(enrollmentIds) : [],
+    isFinalTerm ? getOtherClassesFlowBaseline(councilId, currentImportId, classId) : null,
   ]);
-  for (const response of [snapshotResponse, subjectResponse, participantResponse, behaviorResponse, interventionResponse, activeClassResponse, otherSubjectsResponse]) {
+  for (const response of [snapshotResponse, subjectResponse, participantResponse, behaviorResponse, interventionResponse]) {
     assertNoError(response.error);
   }
 
-  const resultRows = isFinalTerm
-    ? fetchedResults.filter((row) => classEnrollmentIdSet.has(row.enrollment_id))
-    : fetchedResults;
-
-  const activeClassIds = isFinalTerm
-    ? (() => {
-        const snapshotEnrollmentIds = new Set(allImportSnapshots.map((item) => item.enrollment_id));
-        const ids = new Set<string>();
-        if (enrollmentIds.some((id) => snapshotEnrollmentIds.has(id))) ids.add(classId);
-        for (const enrollment of otherEnrollments) {
-          if (snapshotEnrollmentIds.has(enrollment.id)) ids.add(enrollment.council_class_id);
-        }
-        return ids;
-      })()
-    : new Set((activeClassResponse.data ?? []).map((item) => item.class_council_enrollments.council_class_id));
-
+  const activeClassIds = new Set(activeClasses.map(({ id }) => id));
   if (!activeClassIds.has(classId)) throw new CouncilDomainError("Esta turma não pertence à versão ativa do relatório.", 404, "class_not_in_current_import");
 
-  const activeOtherEnrollmentIds = isFinalTerm
-    ? filterActiveEnrollments(otherEnrollments, allImportSnapshots).map((item) => item.id)
-    : [];
-  const allGradeAdjustmentRows = isFinalTerm
-    ? await listCouncilGradeAdjustments([...enrollmentIds, ...activeOtherEnrollmentIds])
-    : [];
-  const classGradeAdjustmentRows = allGradeAdjustmentRows.filter((row) => classEnrollmentIdSet.has(row.enrollment_id));
   const { approveByEnrollment: classAdjustmentsByEnrollment, allowFinalByEnrollment: classAllowFinalByEnrollment } = groupGradeAdjustments(classGradeAdjustmentRows);
   const reportPositions = (snapshotResponse.data ?? []).some((snapshot) => snapshot.report_position === null)
     ? await getReportStudentPositions(councilId, council.current_import_id, council.school_year, council.term, councilClass.official_code)
@@ -919,50 +990,23 @@ export async function getClassWorkspace(councilId: string, classId: string) {
     };
   });
   if (isFinalTerm) {
+    const evaluations = new Map(students.map((student) => [student.enrollmentId, evaluateFinalStudent({
+      gradeLevel: councilClass.grade_level as 1 | 2 | 3 | null,
+      attendanceRate: student.attendanceRate,
+      enrollmentStatus: student.enrollmentStatus,
+      attendanceSituation: student.attendanceSituation,
+      finalResultOverride: student.finalResultOverride,
+      manualAdjustmentSubjectIds: student.gradeAdjustmentSubjectIds,
+      manualAllowFinalExamSubjectIds: student.allowFinalExamSubjectIds,
+      results: student.results,
+    }, { considerFormativeItineraries: council.consider_formative_itineraries, criteria })]));
     students.sort((a, b) => compareFinalStudentPriority(
-      {
-        name: a.name,
-        finalEvaluation: evaluateFinalStudent({
-          gradeLevel: councilClass.grade_level as 1 | 2 | 3 | null,
-          attendanceRate: a.attendanceRate,
-          enrollmentStatus: a.enrollmentStatus,
-          attendanceSituation: a.attendanceSituation,
-          finalResultOverride: a.finalResultOverride,
-          manualAdjustmentSubjectIds: a.gradeAdjustmentSubjectIds,
-          manualAllowFinalExamSubjectIds: a.allowFinalExamSubjectIds,
-          results: a.results.map((item) => ({ subjectId: item.subject_id, subjectName: item.subjectName, term: item.term, grade: item.grade, gradeMarker: item.grade_marker })),
-        }, { considerFormativeItineraries: council.consider_formative_itineraries, criteria }),
-      },
-      {
-        name: b.name,
-        finalEvaluation: evaluateFinalStudent({
-          gradeLevel: councilClass.grade_level as 1 | 2 | 3 | null,
-          attendanceRate: b.attendanceRate,
-          enrollmentStatus: b.enrollmentStatus,
-          attendanceSituation: b.attendanceSituation,
-          finalResultOverride: b.finalResultOverride,
-          manualAdjustmentSubjectIds: b.gradeAdjustmentSubjectIds,
-          manualAllowFinalExamSubjectIds: b.allowFinalExamSubjectIds,
-          results: b.results.map((item) => ({ subjectId: item.subject_id, subjectName: item.subjectName, term: item.term, grade: item.grade, gradeMarker: item.grade_marker })),
-        }, { considerFormativeItineraries: council.consider_formative_itineraries, criteria }),
-      },
+      { name: a.name, finalEvaluation: evaluations.get(a.enrollmentId)! },
+      { name: b.name, finalEvaluation: evaluations.get(b.enrollmentId)! },
     ));
   } else {
     students.sort(compareStudentPriority);
   }
-
-  const schoolFlowBaseline = isFinalTerm
-    ? computeOtherClassesFlowBaselineFromData({
-        otherClasses: (classNavigationResponse.data ?? []).filter((item) => activeClassIds.has(item.id) && item.id !== classId),
-        otherEnrollments,
-        snapshots: allImportSnapshots,
-        otherSubjects: otherSubjectsResponse.data ?? [],
-        allImportResults: fetchedResults,
-        adjustmentRows: allGradeAdjustmentRows,
-        considerFormativeItineraries: council.consider_formative_itineraries,
-        criteria,
-      })
-    : null;
 
   const currentTermLowCounts = students.map((student) => student.alerts.currentLowGradeCount);
   return {
@@ -988,7 +1032,7 @@ export async function getClassWorkspace(councilId: string, classId: string) {
 }
 
 async function requireEditableClass(councilId: string, classId: string) {
-  const { data, error } = await supabaseAdmin.from("class_council_classes").select("id, status, council_id, class_councils!inner(archived_at)").eq("id", classId).eq("council_id", councilId).is("class_councils.archived_at", null).maybeSingle();
+  const { data, error } = await supabaseAdmin.from("class_council_classes").select("id, status, council_id, grade_level, class_councils!inner(archived_at)").eq("id", classId).eq("council_id", councilId).is("class_councils.archived_at", null).maybeSingle();
   assertNoError(error);
   if (!data) throw new CouncilDomainError("Turma não encontrada.", 404, "not_found");
   if (data.status === "completed") throw new CouncilDomainError("A turma concluída está disponível somente para leitura.", 409, "class_read_only");
@@ -1074,13 +1118,9 @@ export async function updateStudentRecord(
   },
   actorId: string,
 ) {
-  await requireEditableClass(councilId, classId);
-  const [{ data: enrollment, error: enrollmentError }, { data: councilClass, error: classError }] = await Promise.all([
-    supabaseAdmin.from("class_council_enrollments").select("id, student_id").eq("id", enrollmentId).eq("council_class_id", classId).maybeSingle(),
-    supabaseAdmin.from("class_council_classes").select("grade_level").eq("id", classId).maybeSingle(),
-  ]);
+  const councilClass = await requireEditableClass(councilId, classId);
+  const { data: enrollment, error: enrollmentError } = await supabaseAdmin.from("class_council_enrollments").select("id, student_id").eq("id", enrollmentId).eq("council_class_id", classId).maybeSingle();
   assertNoError(enrollmentError);
-  assertNoError(classError);
   if (!enrollment) throw new CouncilDomainError("Estudante não encontrado nesta turma.", 404, "not_found");
   const validActivities = ["not_informed", "regular", "irregular", "does_not_do"];
   if (input.activitiesStatus && !validActivities.includes(input.activitiesStatus)) throw new CouncilDomainError("Situação das atividades inválida.");
@@ -1089,7 +1129,7 @@ export async function updateStudentRecord(
   const validOverrides: FinalResultOverride[] = ["approved", "partial_progression", "failed_grade", "failed_attendance"];
   if (input.finalResultOverride !== undefined && input.finalResultOverride !== null) {
     if (!validOverrides.includes(input.finalResultOverride)) throw new CouncilDomainError("Resultado final informado é inválido.");
-    if (councilClass?.grade_level === 3 && input.finalResultOverride === "partial_progression") {
+    if (councilClass.grade_level === 3 && input.finalResultOverride === "partial_progression") {
       throw new CouncilDomainError("A 3ª série não possui Progressão Parcial.");
     }
   }
@@ -1408,14 +1448,18 @@ export async function updateIntervention(councilId: string, interventionId: stri
 }
 
 export async function completeClass(councilId: string, classId: string, actorId: string) {
-  await requireEditableClass(councilId, classId);
-  const { count, error: countError } = await supabaseAdmin.from("class_council_participants").select("id", { count: "exact", head: true }).eq("council_class_id", classId);
-  assertNoError(countError);
-  assertClassCanComplete(count ?? 0);
-  const { data, error } = await supabaseAdmin.from("class_council_classes").update({ status: "completed", completed_by: actorId, updated_by: actorId }).eq("id", classId).eq("council_id", councilId).neq("status", "completed").select("id, status, completed_at").maybeSingle();
+  const { data, error } = await supabaseAdmin.rpc("complete_class_council_class", {
+    p_council_id: councilId,
+    p_class_id: classId,
+    p_actor_id: actorId,
+  }).single();
+  if (error?.code === "PT404" && error.details === "not_found") {
+    throw new CouncilDomainError(error.message, 404, error.details);
+  }
+  if (error?.code === "PT409" && (error.details === "class_read_only" || error.details === "participant_required")) {
+    throw new CouncilDomainError(error.message, 409, error.details);
+  }
   assertNoError(error);
-  if (!data) throw new CouncilDomainError("A turma não foi encontrada ou já está concluída.", 409, "invalid_transition");
-  await supabaseAdmin.from("class_council_audit_log").insert({ council_id: councilId, council_class_id: classId, actor_id: actorId, event_type: "class_completed", entity_type: "class", entity_id: classId });
   return data;
 }
 
