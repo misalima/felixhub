@@ -1555,6 +1555,25 @@ export type Database = {
       }
       is_active_staff: { Args: never; Returns: boolean }
       is_admin: { Args: never; Returns: boolean }
+      list_intervention_page: {
+        Args: {
+          p_year?: number | null
+          p_latest?: boolean
+          p_status?: string
+          p_class_keys?: string[]
+          p_target_type?: string
+          p_responsible?: string
+          p_overdue_only?: boolean
+          p_search?: string
+          p_cursor?: number
+          p_limit?: number
+          p_all?: boolean
+          p_metadata_only?: boolean
+          p_include_metadata?: boolean
+          p_student_ids?: string[] | null
+        }
+        Returns: Json
+      }
       list_school_occurrence_years: {
         Args: never
         Returns: { school_year: number }[]
@@ -1571,6 +1590,7 @@ export type Database = {
           student_id: string
         }[]
       }
+      normalize_intervention_text: { Args: { value: string }; Returns: string }
       set_student_current_situation: {
         Args: {
           p_actor_id: string

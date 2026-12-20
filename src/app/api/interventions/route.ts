@@ -20,16 +20,16 @@ export async function GET(req: NextRequest) {
     const authenticatedAt = performance.now();
     const params = req.nextUrl.searchParams;
     const yearValue = params.get("year");
-    const year = yearValue === "latest" || !yearValue ? "latest" : optionalInteger(yearValue);
+    const year = yearValue === "latest" || !yearValue ? "latest" : Number(yearValue);
     const cursor = optionalInteger(params.get("cursor"));
     const limit = optionalInteger(params.get("limit"));
     const statusValue = params.get("status") ?? "all";
     const status = statusValue === "open" || statusValue === "all" || statuses.includes(statusValue as InterventionStatus) ? statusValue as "open" | "all" | InterventionStatus : null;
     const targetValue = params.get("targetType") ?? "all";
     const targetType = targetValue === "all" || targetValue === "student" || targetValue === "class" ? targetValue as "all" | InterventionTargetType : null;
-    if (Number.isNaN(year) || Number.isNaN(cursor) || Number.isNaN(limit) || !status || !targetType) return NextResponse.json({ error: "Filtros inválidos." }, { status: 400 });
+    if ((year !== "latest" && (!Number.isInteger(year) || year < 0 || year > 2_147_483_647)) || Number.isNaN(cursor) || Number.isNaN(limit) || !status || !targetType) return NextResponse.json({ error: "Filtros inválidos." }, { status: 400 });
     const data = await listInterventions({
-      year: year as number | "latest",
+      year,
       status,
       classKeys: params.getAll("class"),
       targetType,
@@ -40,6 +40,7 @@ export async function GET(req: NextRequest) {
       limit,
       all: params.get("all") === "1",
       metadataOnly: params.get("metadata") === "1",
+      includeMetadata: params.get("metadata") !== "0",
     });
     const completedAt = performance.now();
     const response = NextResponse.json(data);

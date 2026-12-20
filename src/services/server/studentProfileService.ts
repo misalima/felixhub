@@ -49,7 +49,7 @@ export async function getStudentProfiles(studentIds: string[]): Promise<StudentP
   const [studentResponse, occurrenceMap, interventionReport] = await Promise.all([
     supabaseAdmin.from("students").select("id, canonical_name, enrollment_number, current_situation, situation_updated_at").in("id", uniqueIds),
     listStudentOccurrencesForStudents(uniqueIds),
-    listInterventions({ studentIds: uniqueIds, all: true }),
+    listInterventions({ studentIds: uniqueIds, all: true, includeMetadata: false }),
   ]);
   assertNoError(studentResponse.error);
   const studentMap = new Map((studentResponse.data ?? []).map((student) => [student.id, student]));
@@ -124,7 +124,7 @@ export async function getStudentProfiles(studentIds: string[]): Promise<StudentP
   }
   const interventionsByStudent = new Map<string, StudentProfileData["interventions"]>();
   for (const intervention of interventionReport.items) {
-    if (!intervention.student || !uniqueIds.includes(intervention.student.id)) continue;
+    if (!intervention.student) continue;
     const current = interventionsByStudent.get(intervention.student.id) ?? [];
     current.push(intervention);
     interventionsByStudent.set(intervention.student.id, current);

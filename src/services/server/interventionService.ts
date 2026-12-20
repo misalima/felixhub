@@ -1,11 +1,10 @@
 import { collectSupabasePages } from "@/lib/class-council/pagination";
 import { resolveCouncilCriteria } from "@/lib/class-council/constants";
-import { interventionClassGroupKey } from "@/lib/interventions/grouping";
 import { CouncilDomainError, optionalText, parseUuid } from "@/lib/class-council/validation";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import type { InterventionReportData, InterventionReportItem, InterventionSourceType, InterventionTargetType } from "@/types/intervention";
 import type { BehaviorCategory, InterventionStatus } from "@/types/class-council";
-import type { Json } from "@/types/database.types";
+import type { Json, Tables } from "@/types/database.types";
 
 type RelatedCouncil = { id: string; school_year: number; term: number; meeting_date: string; current_import_id: string | null; criteria: Json | null };
 type RelatedClass = { id: string; display_name: string; official_code: string };
@@ -13,6 +12,23 @@ type RelatedStudent = { id: string; canonical_name: string; enrollment_number: s
 type ContextEnrollment = { id: string; pedagogical_observation: string | null };
 type ContextBehavior = { enrollment_id: string; category: string; description: string | null };
 type ContextResult = { enrollment_id: string; import_id: string; term: number; grade: number | null };
+type InterventionPageRow = Pick<Tables<"class_council_interventions">,
+  "id" | "source_type" | "target_type" | "description" | "reason" | "responsible_name" | "due_date" |
+  "status" | "outcome" | "cancellation_reason" | "created_at" | "updated_at" | "status_changed_at" |
+  "started_at" | "completed_at" | "cancelled_at" | "origin_enrollment_id" | "target_school_year" |
+  "target_class_official_code" | "target_class_name"
+> & {
+  origin_council: RelatedCouncil | null;
+  origin_class: RelatedClass | null;
+  student: RelatedStudent | null;
+};
+type InterventionPage = {
+  rows: InterventionPageRow[];
+  total: number;
+  effectiveYear: number | null;
+  meta: Omit<InterventionReportData["meta"], "effectiveYear"> | null;
+};
+
 export type ListInterventionsOptions = {
   year?: number | "latest" | "all";
   status?: "open" | "all" | InterventionStatus;
@@ -25,6 +41,7 @@ export type ListInterventionsOptions = {
   limit?: number;
   all?: boolean;
   metadataOnly?: boolean;
+  includeMetadata?: boolean;
   studentIds?: string[];
 };
 
@@ -88,71 +105,30 @@ function normalizeSearch(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
 }
 
-function isOpenStatus(status: string) {
-  return status === "pending" || status === "in_progress";
-}
-
 export async function listInterventions(options: ListInterventionsOptions = { all: true }): Promise<InterventionReportData> {
-  const rows = await collectSupabasePages(async (from, to) => {
-    const { data, error } = await supabaseAdmin
-      .from("class_council_interventions")
-      .select("id, source_type, target_type, description, reason, responsible_name, due_date, status, outcome, cancellation_reason, created_at, updated_at, status_changed_at, started_at, completed_at, cancelled_at, origin_enrollment_id, target_school_year, target_class_official_code, target_class_name, origin_council:class_councils!class_council_interventions_origin_council_id_fkey(id, school_year, term, meeting_date, current_import_id, criteria), origin_class:class_council_classes!class_council_interventions_origin_class_id_fkey(id, display_name, official_code), student:students!class_council_interventions_target_student_id_fkey(id, canonical_name, enrollment_number)")
-      .order("created_at", { ascending: false })
-      .order("id")
-      .range(from, to);
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  });
-
-  const validRows = rows.map((row) => {
-    const council = relation(row.origin_council as RelatedCouncil | RelatedCouncil[] | null);
-    const councilClass = relation(row.origin_class as RelatedClass | RelatedClass[] | null);
-    const student = relation(row.student as RelatedStudent | RelatedStudent[] | null);
-    const schoolYear = row.target_school_year ?? council?.school_year ?? Number(row.created_at.slice(0, 4));
-    const className = row.target_class_name ?? councilClass?.display_name ?? "Sem turma vinculada";
-    const classCode = row.target_class_official_code ?? councilClass?.official_code ?? "";
-    const classKey = classCode || className !== "Sem turma vinculada"
-      ? interventionClassGroupKey({ schoolYear, classCode, className })
-      : `${schoolYear}:sem-turma`;
-    return { row, council, councilClass, student, schoolYear, className, classCode, classKey };
-  });
-  const years = [...new Set(validRows.map(({ schoolYear }) => schoolYear))].sort((a, b) => b - a);
-  const effectiveYear = options.year === "latest" ? years[0] ?? null : typeof options.year === "number" ? options.year : null;
-  const yearRows = validRows.filter(({ schoolYear }) => effectiveYear === null || schoolYear === effectiveYear);
-  const scopedRows = yearRows.filter(({ classKey }) => !options.classKeys?.length || options.classKeys.includes(classKey));
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Maceio", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const summary = {
-    pending: scopedRows.filter(({ row }) => row.status === "pending").length,
-    inProgress: scopedRows.filter(({ row }) => row.status === "in_progress").length,
-    overdue: scopedRows.filter(({ row }) => isOpenStatus(row.status) && Boolean(row.due_date && row.due_date < today)).length,
-    withoutResponsible: scopedRows.filter(({ row }) => isOpenStatus(row.status) && !row.responsible_name).length,
-    withoutDueDate: scopedRows.filter(({ row }) => isOpenStatus(row.status) && !row.due_date).length,
-  };
-  const classes = [...new Map(validRows.map(({ schoolYear, className, classCode, classKey }) => [classKey, { key: classKey, year: schoolYear, name: className, code: classCode }])).values()]
-    .sort((a, b) => b.year - a.year || a.name.localeCompare(b.name, "pt-BR"));
-  const responsibles = [...new Map(validRows.flatMap(({ schoolYear, row }) => row.responsible_name?.trim() ? [[`${schoolYear}:${row.responsible_name.trim()}`, { year: schoolYear, name: row.responsible_name.trim() }]] : [])).values()]
-    .sort((a, b) => b.year - a.year || a.name.localeCompare(b.name, "pt-BR"));
-
-  const normalizedSearch = normalizeSearch(options.search ?? "");
-  const filteredRows = scopedRows.filter(({ row, className, student }) => {
-    if (options.status === "open" && !isOpenStatus(row.status)) return false;
-    if (options.status && options.status !== "all" && options.status !== "open" && row.status !== options.status) return false;
-    if (options.targetType && options.targetType !== "all" && row.target_type !== options.targetType) return false;
-    if (options.responsible === "none" && row.responsible_name) return false;
-    if (options.responsible && options.responsible !== "all" && options.responsible !== "none" && row.responsible_name !== options.responsible) return false;
-    if (options.overdueOnly && (!isOpenStatus(row.status) || !row.due_date || row.due_date >= today)) return false;
-    if (options.studentIds?.length && (!student || !options.studentIds.includes(student.id))) return false;
-    if (normalizedSearch && !normalizeSearch(`${student?.canonical_name ?? "intervenção coletiva"} ${student?.enrollment_number ?? ""} ${row.description} ${row.reason ?? ""} ${className} ${row.responsible_name ?? ""}`).includes(normalizedSearch)) return false;
-    return true;
-  });
-  const cursor = Math.max(0, options.cursor ?? 0);
+  const cursor = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, options.cursor ?? 0));
   const limit = Math.min(200, Math.max(1, options.limit ?? 40));
-  const selectedRows = options.metadataOnly ? [] : options.all ? filteredRows : filteredRows.slice(cursor, cursor + limit);
+  const { data, error } = await supabaseAdmin.rpc("list_intervention_page", {
+    p_year: typeof options.year === "number" ? options.year : null,
+    p_latest: options.year === "latest",
+    p_status: options.status ?? "all",
+    p_class_keys: options.classKeys ?? [],
+    p_target_type: options.targetType ?? "all",
+    p_responsible: options.responsible || "all",
+    p_overdue_only: options.overdueOnly ?? false,
+    p_search: normalizeSearch(options.search ?? ""),
+    p_cursor: cursor,
+    p_limit: limit,
+    p_all: options.all ?? false,
+    p_metadata_only: options.metadataOnly ?? false,
+    p_include_metadata: options.includeMetadata ?? true,
+    p_student_ids: options.studentIds ?? null,
+  });
+  if (error) throw new Error(error.message);
+  const { rows, total, effectiveYear, meta } = data as unknown as InterventionPage;
 
-  const enrollmentIds = [...new Set(selectedRows.map(({ row }) => row.origin_enrollment_id).filter((id): id is string => Boolean(id)))];
-  const councils = new Map<string, RelatedCouncil>();
-  for (const item of selectedRows) if (item.council) councils.set(item.council.id, item.council);
-  const importIds = [...new Set([...councils.values()].map((council) => council.current_import_id).filter((id): id is string => Boolean(id)))];
+  const enrollmentIds = [...new Set(rows.flatMap((row) => row.origin_enrollment_id ? [row.origin_enrollment_id] : []))];
+  const importIds = [...new Set(rows.flatMap(({ origin_council: council }) => council?.current_import_id ? [council.current_import_id] : []))];
   const context = await loadCouncilContexts(enrollmentIds, importIds);
   const enrollmentById = new Map(context.enrollments.map((enrollment) => [enrollment.id, enrollment]));
   const behaviorsByEnrollment = new Map<string, ContextBehavior[]>();
@@ -168,7 +144,11 @@ export async function listInterventions(options: ListInterventionsOptions = { al
     resultsByEnrollment.set(result.enrollment_id, values);
   }
 
-  const items = selectedRows.map(({ row, council, councilClass, student, schoolYear, className, classCode }) => {
+  const items = rows.map((row) => {
+    const { origin_council: council, origin_class: councilClass, student } = row;
+    const schoolYear = row.target_school_year ?? council?.school_year ?? Number(row.created_at.slice(0, 4));
+    const className = row.target_class_name ?? councilClass?.display_name ?? "Sem turma vinculada";
+    const classCode = row.target_class_official_code ?? councilClass?.official_code ?? "";
     const enrollmentId = row.origin_enrollment_id;
     const enrollment = enrollmentId ? enrollmentById.get(enrollmentId) : null;
     const criteria = resolveCouncilCriteria(council?.criteria);
@@ -222,12 +202,20 @@ export async function listInterventions(options: ListInterventionsOptions = { al
     } satisfies InterventionReportItem;
   });
 
+  const sortByYearAndName = (a: { year: number; name: string }, b: { year: number; name: string }) =>
+    b.year - a.year || a.name.localeCompare(b.name, "pt-BR");
   return {
     generatedAt: new Date().toISOString(),
     items,
-    total: filteredRows.length,
-    nextCursor: !options.all && cursor + items.length < filteredRows.length ? cursor + items.length : null,
-    meta: { years, effectiveYear, classes, responsibles, summary },
+    total,
+    nextCursor: !options.all && !options.metadataOnly && cursor + items.length < total ? cursor + items.length : null,
+    meta: {
+      effectiveYear,
+      years: meta?.years ?? [],
+      classes: meta?.classes.sort(sortByYearAndName) ?? [],
+      responsibles: meta?.responsibles.sort(sortByYearAndName) ?? [],
+      summary: meta?.summary ?? { pending: 0, inProgress: 0, overdue: 0, withoutResponsible: 0, withoutDueDate: 0 },
+    },
   };
 }
 
