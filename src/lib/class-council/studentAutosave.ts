@@ -12,13 +12,14 @@ export type StudentDraft = {
   nextYearNotes: string;
   gradeAdjustmentSubjectIds: string[];
   allowFinalExamSubjectIds: string[];
+  failedSubjectIds: string[];
 };
 
 type Field = keyof StudentDraft;
 type StudentPatch = Partial<StudentDraft>;
 
 const commonFields = ["discussed", "attendanceSituation"] as const;
-const finalFields = [...commonFields, "finalResultOverride", "nextYearNotes", "gradeAdjustmentSubjectIds", "allowFinalExamSubjectIds"] as const;
+const finalFields = [...commonFields, "finalResultOverride", "nextYearNotes", "gradeAdjustmentSubjectIds", "allowFinalExamSubjectIds", "failedSubjectIds"] as const;
 const termFields = [...commonFields, "activitiesStatus", "pedagogicalObservation", "positiveNotes", "behaviors"] as const;
 
 function isSameValue(a: StudentDraft[Field], b: StudentDraft[Field] | undefined) {

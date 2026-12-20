@@ -279,6 +279,7 @@ export function evaluateFinalStudent(
   }
 
   const sanitizedOverride = input.finalResultOverride
+    && input.finalResultOverride !== "conditional_approval"
     && !(isThirdGrade && input.finalResultOverride === "partial_progression")
     && !isTransferred
     && !isDropout

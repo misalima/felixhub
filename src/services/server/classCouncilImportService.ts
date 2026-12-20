@@ -259,6 +259,13 @@ export async function confirmImport(councilId: string, importId: string, actorId
     assertNoError(confirmError);
     if (!confirmedImport) throw new Error("A ativação da importação não foi confirmada.");
     try {
+      // Copia uma única vez as decisões por disciplina e as anotações do 4º bimestre para o conselho final.
+      const { error: inheritanceError } = await supabaseAdmin.rpc("copy_fourth_term_decisions_to_closing_council", { p_council_id: councilId });
+      if (inheritanceError) console.error("Falha ao copiar decisões do 4º bimestre para o conselho final:", inheritanceError.message);
+    } catch (error) {
+      console.error("Falha ao copiar decisões do 4º bimestre para o conselho final:", error);
+    }
+    try {
       await supabaseAdmin.from("class_council_audit_log").insert({ council_id: councilId, actor_id: actorId, event_type: "import_confirmed", entity_type: "import", entity_id: importId, metadata: parsed.summary as unknown as Json });
     } catch {
       // A importação confirmada não deve ser revertida por uma falha secundária de auditoria.

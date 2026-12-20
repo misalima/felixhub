@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { ClassWorkspace } from "@/components/class-council/ClassWorkspace";
+import { ClosingClassWorkspace } from "@/components/class-council/ClosingClassWorkspace";
 import type { ClassWorkspaceData } from "@/types/class-council";
 import { ClassWorkspaceSkeleton } from "@/components/class-council/LoadingSkeletons";
 import { classCouncilQueryKeys, useClassCouncilWorkspace } from "@/hooks/useClassCouncils";
@@ -34,5 +35,8 @@ export default function CouncilClassPage() {
   const hasCurrentClassData = data?.class.id === classId;
   if(error&&!hasCurrentClassData)return <main className="mx-auto max-w-4xl p-8"><div className="flex items-center gap-2 text-destructive"><AlertCircle className="h-5 w-5"/>{error instanceof Error ? error.message : "Falha ao carregar."}</div></main>;
   if(isPending||!data||!hasCurrentClassData)return <ClassWorkspaceSkeleton />;
+  if (data.council.council_kind === "final") {
+    return <ClosingClassWorkspace key={classId} initialData={data} councilId={councilId} classId={classId} reload={reload} patchWorkspace={patchWorkspace}/>;
+  }
   return <ClassWorkspace key={classId} initialData={data} councilId={councilId} classId={classId} reload={reload} patchWorkspace={patchWorkspace}/>;
 }

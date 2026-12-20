@@ -13,6 +13,7 @@ import {
 import { councilFetch } from "@/lib/class-council/client";
 import { buildPublicFinalDisclosureRows, evaluateFinalStudent } from "@/lib/class-council/finalCouncil";
 import type { ClassWorkspaceData } from "@/types/class-council";
+import { ClosingClassPrint } from "@/components/class-council/ClosingPrintPage";
 
 export default function ClassPublicDisclosurePrintPage() {
   const { councilId, classId } = useParams<{ councilId: string; classId: string }>();
@@ -154,6 +155,9 @@ export default function ClassPublicDisclosurePrintPage() {
     </div>
   );
 
+  if (data.council.council_kind === "final") {
+    return <ClosingClassPrint data={data} report="disclosure" backHref={`/hub/conselhos/${councilId}/turmas/${classId}`} compact={compact} onCompactChange={setCompact} />;
+  }
   return (
     <CouncilPrintShell
       backHref={`/hub/conselhos/${councilId}/turmas/${classId}`}

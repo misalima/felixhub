@@ -9,6 +9,7 @@ import { FinalFlowPrintDocument } from "@/components/class-council/FinalCouncilP
 import { councilFetch } from "@/lib/class-council/client";
 import { buildFinalFlowReportData, evaluateFinalStudent } from "@/lib/class-council/finalCouncil";
 import type { ClassWorkspaceData } from "@/types/class-council";
+import { ClosingClassPrint } from "@/components/class-council/ClosingPrintPage";
 
 export default function ClassFinalFlowPrintPage() {
   const { councilId, classId } = useParams<{ councilId: string; classId: string }>();
@@ -136,6 +137,9 @@ export default function ClassFinalFlowPrintPage() {
     </div>
   );
 
+  if (data.council.council_kind === "final") {
+    return <ClosingClassPrint data={data} report="flow" backHref={`/hub/conselhos/${councilId}/turmas/${classId}`} compact={compact} onCompactChange={setCompact} />;
+  }
   return (
     <CouncilPrintShell
       backHref={`/hub/conselhos/${councilId}/turmas/${classId}`}

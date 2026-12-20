@@ -239,7 +239,7 @@ export async function updateInterventionById(interventionId: string, input: { st
 }
 
 async function currentClassForStudent(studentId: string) {
-  const { data: council, error: councilError } = await supabaseAdmin.from("class_councils").select("id, school_year, current_import_id").not("current_import_id", "is", null).is("archived_at", null).order("school_year", { ascending: false }).order("term", { ascending: false }).limit(1).maybeSingle();
+  const { data: council, error: councilError } = await supabaseAdmin.from("class_councils").select("id, school_year, current_import_id").not("current_import_id", "is", null).is("archived_at", null).eq("council_kind", "bimester").order("school_year", { ascending: false }).order("term", { ascending: false }).limit(1).maybeSingle();
   if (councilError) throw new Error(councilError.message);
   if (!council?.current_import_id) return null;
   const { data: enrollment, error: enrollmentError } = await supabaseAdmin.from("class_council_enrollments").select("id, class:class_council_classes!inner(id, council_id, display_name, official_code)").eq("student_id", studentId).eq("class_council_classes.council_id", council.id).maybeSingle();

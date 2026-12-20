@@ -15,6 +15,7 @@ import { PrintClassMultiSelect } from "@/components/class-council/PrintClassMult
 import { councilFetch } from "@/lib/class-council/client";
 import { buildTeacherFinalDisclosureGroups } from "@/lib/class-council/finalCouncil";
 import { shortSubjectName } from "@/lib/class-council/presentation";
+import { ClosingOverviewPrint } from "@/components/class-council/ClosingPrintPage";
 
 export default function CouncilTeacherDisclosurePrintPage() {
   const { councilId } = useParams<{ councilId: string }>();
@@ -185,6 +186,9 @@ export default function CouncilTeacherDisclosurePrintPage() {
     </div>
   );
 
+  if (data.council.council_kind === "final") {
+    return <ClosingOverviewPrint data={data as unknown as Parameters<typeof ClosingOverviewPrint>[0]["data"]} report="teachers" backHref={`/hub/conselhos/${councilId}`} compact={compact} onCompactChange={setCompact} />;
+  }
   return (
     <CouncilPrintShell
       backHref={`/hub/conselhos/${councilId}`}

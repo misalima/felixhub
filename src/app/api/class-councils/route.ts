@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   try {
     const { user } = await requireCouncilStaff(req);
     const body = await req.json();
-    return NextResponse.json(await createCouncil({ schoolYear: body.schoolYear, term: body.term, meetingDate: body.meetingDate }, user.id), { status: 201 });
+    return NextResponse.json(await createCouncil({ schoolYear: body.schoolYear, term: body.term, meetingDate: body.meetingDate, councilKind: body.councilKind }, user.id), { status: 201 });
   } catch (error) {
     return councilApiError(error);
   }

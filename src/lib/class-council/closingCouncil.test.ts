@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { approveDecidableSubjects, closingStatusLabel, evaluateClosingStudent, summarizeClosingCouncil, type ClosingStudentInput } from "./closingCouncil";
+import { evaluateFinalStudent } from "./finalCouncil";
+
+function subject(subjectId: string, points: number, missingLast = false) {
+  const each = points / 4;
+  return [1, 2, 3, 4].map((term) => ({
+    subjectId,
+    subjectName: subjectId.toUpperCase(),
+    term,
+    grade: missingLast && term === 4 ? null : each,
+    gradeMarker: missingLast && term === 4 ? "*" : null,
+  }));
+}
+
+function student(overrides: Partial<ClosingStudentInput> = {}): ClosingStudentInput {
+  return {
+    gradeLevel: 1,
+    attendanceRate: 90,
+    enrollmentStatus: "MATRICULADO",
+    attendanceSituation: "regular",
+    results: [...subject("mat", 28), ...subject("por", 28)],
+    ...overrides,
+  };
+}
+
+function failedSubjects(count: number, prefix = "f") {
+  return Array.from({ length: count }, (_, index) => subject(`${prefix}${index}`, 8)).flat();
+}
+
+function recoverySubjects(count: number) {
+  return Array.from({ length: count }, (_, index) => subject(`r${index}`, 16)).flat();
+}
+
+describe("conselho final", () => {
+  it("aprova quem passou em todas as disciplinas", () => {
+    expect(evaluateClosingStudent(student()).status).toBe("approved");
+  });
+
+  it("na 1ª e na 2ª série, aprova com progressão parcial com até 4 reprovações e retém com 5", () => {
+    for (const gradeLevel of [1, 2] as const) {
+      expect(evaluateClosingStudent(student({ gradeLevel, results: [...subject("mat", 28), ...failedSubjects(4)] })).status).toBe("partial_progression");
+      expect(evaluateClosingStudent(student({ gradeLevel, results: [...subject("mat", 28), ...failedSubjects(5)] })).status).toBe("failed_grade");
+    }
+  });
+
+  it("na 3ª série, só aprova com zero reprovações", () => {
+    expect(evaluateClosingStudent(student({ gradeLevel: 3 })).status).toBe("approved");
+    expect(evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...failedSubjects(1)] })).status).toBe("failed_grade");
+    expect(evaluateClosingStudent(student({ gradeLevel: 3, finalResultOverride: "partial_progression", results: [...subject("mat", 28), ...failedSubjects(1)] })).status).toBe("failed_grade");
+  });
+
+  it("mostra disciplina em recuperação final como prova pendente", () => {
+    const evaluation = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...recoverySubjects(1)] }));
+    expect(evaluation.pendingExamSubjects.map((item) => item.subjectId)).toEqual(["r0"]);
+    expect(evaluation.status).toBe("pending_decision");
+  });
+
+  it("permite decidir aprovar, reprovar ou manter a prova pendente em cada disciplina", () => {
+    const results = [...subject("mat", 28), ...recoverySubjects(1)];
+    const approved = evaluateClosingStudent(student({ gradeLevel: 3, results, manualAdjustmentSubjectIds: ["r0"] }));
+    expect(approved.status).toBe("approved");
+    expect(approved.subjects.find((item) => item.subjectId === "r0")?.situation).toBe("approved");
+
+    const failed = evaluateClosingStudent(student({ gradeLevel: 3, results, failedSubjectIds: ["r0"] }));
+    expect(failed.status).toBe("failed_grade");
+
+    const pending = evaluateClosingStudent(student({ gradeLevel: 3, results, manualAllowFinalExamSubjectIds: ["r0"] }));
+    expect(pending.pendingExamSubjects).toHaveLength(1);
+    expect(pending.subjects.find((item) => item.subjectId === "r0")?.decision).toBe("pending_exam");
+
+    const failedThenPending = evaluateClosingStudent(student({
+      gradeLevel: 1,
+      results: [...subject("mat", 28), ...failedSubjects(1)],
+      manualAllowFinalExamSubjectIds: ["f0"],
+    }));
+    expect(failedThenPending.subjects.find((item) => item.subjectId === "f0")?.decision).toBe("pending_exam");
+  });
+
+  it("conta como aprovada a disciplina com decisão Aprovar herdada do 4º bimestre", () => {
+    const evaluation = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...subject("fis", 22)],
+      manualAdjustmentSubjectIds: ["fis"],
+      inheritedAdjustmentSubjectIds: ["fis"],
+    }));
+    expect(evaluation.status).toBe("approved");
+    const inherited = evaluation.subjects.find((item) => item.subjectId === "fis");
+    expect(inherited?.inherited).toBe(true);
+    expect(inherited?.situation).toBe("approved");
+  });
+
+  it("usa aprovação condicionada somente quando marcada manualmente", () => {
+    const automatic = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...recoverySubjects(1)] }));
+    expect(automatic.status).not.toBe("conditional_approval");
+    const manual = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+      finalResultOverride: "conditional_approval",
+    }));
+    expect(manual.status).toBe("conditional_approval");
+    expect(closingStatusLabel(manual.status, 3)).toBe("Em recuperação");
+  });
+
+  it("mantém a reprovação por frequência abaixo de 75%", () => {
+    expect(evaluateClosingStudent(student({ attendanceRate: 70 })).status).toBe("failed_attendance");
+  });
+
+  it("deixa para decisão a 1ª série quando as provas pendentes podem levar a 5 reprovações", () => {
+    const evaluation = evaluateClosingStudent(student({ results: [...subject("mat", 28), ...failedSubjects(3), ...recoverySubjects(2)] }));
+    expect(evaluation.status).toBe("pending_decision");
+  });
+
+  it("mantém progressão parcial quando provas pendentes não mudam o resultado da 1ª série", () => {
+    const evaluation = evaluateClosingStudent(student({ results: [...subject("mat", 28), ...failedSubjects(2), ...recoverySubjects(1)] }));
+    expect(evaluation.status).toBe("partial_progression");
+  });
+
+  it("respeita a configuração de itinerários", () => {
+    const results = [...subject("mat", 28), ...subject("PROJETO DE VIDA", 8)];
+    expect(evaluateClosingStudent(student({ gradeLevel: 3, results }), { considerFormativeItineraries: false }).status).toBe("approved");
+    expect(evaluateClosingStudent(student({ gradeLevel: 3, results }), { considerFormativeItineraries: true }).status).toBe("failed_grade");
+  });
+
+  it("resume os resultados do conselho final", () => {
+    const summary = summarizeClosingCouncil([
+      evaluateClosingStudent(student()),
+      evaluateClosingStudent(student({ finalResultOverride: "conditional_approval" })),
+      evaluateClosingStudent(student({ results: failedSubjects(5) })),
+    ]);
+    expect(summary.approved).toBe(1);
+    expect(summary.conditionalApproval).toBe(1);
+    expect(summary.notApproved).toBe(1);
+  });
+
+  it("marca como aprovadas as disciplinas que aceitam decisão do conselho", () => {
+    const result = approveDecidableSubjects([
+      { subjectId: "pending", canDecide: true },
+      { subjectId: "failed", canDecide: true },
+      { subjectId: "exam", canDecide: true },
+      { subjectId: "inherited", canDecide: true },
+      { subjectId: "by-points", canDecide: false },
+    ], {
+      gradeAdjustmentSubjectIds: ["inherited"],
+      allowFinalExamSubjectIds: ["exam"],
+      failedSubjectIds: ["failed"],
+    });
+    expect(result.gradeAdjustmentSubjectIds).toEqual(["inherited", "pending", "failed", "exam"]);
+    expect(result.allowFinalExamSubjectIds).toEqual([]);
+    expect(result.failedSubjectIds).toEqual([]);
+  });
+
+  it("não aplica aprovação condicionada no cálculo do 4º bimestre", () => {
+    const evaluation = evaluateFinalStudent(student({ finalResultOverride: "conditional_approval" }));
+    expect(evaluation.status).toBe("approved");
+    expect(evaluation.isManualOverride).toBe(false);
+  });
+});

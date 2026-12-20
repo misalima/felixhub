@@ -41,6 +41,7 @@ export type FinalCouncilGeneralPrintData = {
     id: string;
     school_year: number;
     term: number;
+    council_kind?: string | null;
     meeting_date: string;
     status: string;
     consider_formative_itineraries?: boolean;

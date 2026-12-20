@@ -17,7 +17,7 @@ export async function getStudentDirectory(): Promise<StudentDirectoryData> {
       return data ?? [];
     }),
     listStudentOccurrenceSummaries(),
-    supabaseAdmin.from("class_councils").select("id, school_year, term, current_import_id").not("current_import_id", "is", null).is("archived_at", null).order("school_year", { ascending: false }).order("term", { ascending: false }).limit(1).maybeSingle(),
+    supabaseAdmin.from("class_councils").select("id, school_year, term, current_import_id").not("current_import_id", "is", null).is("archived_at", null).eq("council_kind", "bimester").order("school_year", { ascending: false }).order("term", { ascending: false }).limit(1).maybeSingle(),
   ]);
   assertNoError(councilResponse.error);
   const council = councilResponse.data;

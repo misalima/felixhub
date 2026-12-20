@@ -11,6 +11,7 @@ import { councilFetch } from "@/lib/class-council/client";
 import { evaluateFinalStudent } from "@/lib/class-council/finalCouncil";
 import { shortSubjectName } from "@/lib/class-council/presentation";
 import type { ClassWorkspaceData } from "@/types/class-council";
+import { ClosingClassPrint } from "@/components/class-council/ClosingPrintPage";
 
 export default function ClassAdjustmentsPrintPage() {
   const { councilId, classId } = useParams<{ councilId: string; classId: string }>();
@@ -193,6 +194,9 @@ export default function ClassAdjustmentsPrintPage() {
     </div>
   ) : undefined;
 
+  if (data.council.council_kind === "final") {
+    return <ClosingClassPrint data={data} report="adjustments" backHref={`/hub/conselhos/${councilId}/turmas/${classId}`} compact={compact} onCompactChange={setCompact} />;
+  }
   return (
     <CouncilPrintShell
       backHref={`/hub/conselhos/${councilId}/turmas/${classId}`}

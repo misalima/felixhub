@@ -67,6 +67,7 @@ async function mapOccurrenceRows(rows: OccurrenceRow[]): Promise<StudentOccurren
 async function latestCouncilForYear(schoolYear?: number) {
   let query = supabaseAdmin.from("class_councils").select("id, school_year, term, current_import_id")
     .not("current_import_id", "is", null).is("archived_at", null)
+    .eq("council_kind", "bimester")
     .order("school_year", { ascending: false }).order("term", { ascending: false });
   if (schoolYear) query = query.eq("school_year", schoolYear);
   const { data, error } = await query.limit(1).maybeSingle();

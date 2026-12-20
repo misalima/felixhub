@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { CouncilStudentsPrintDocument, CouncilStudentsPrintShell } from "@/components/class-council/CouncilStudentPrintDocuments";
+import { ClosingCouncilPrintDocument, closingPrintDataFromWorkspace } from "@/components/class-council/ClosingCouncilPrintDocuments";
 import type { ClassWorkspaceData } from "@/types/class-council";
 import { councilFetch } from "@/lib/class-council/client";
 
@@ -36,6 +37,13 @@ function CouncilStudentsPrintContent() {
     ? `${selectedStudent.name} - Conselho de Classe - ${data.council.term}º Bimestre ${data.council.school_year}`
     : `Turma ${data.class.display_name} - Resultados dos Estudantes - Conselho de Classe - ${data.council.term}º Bimestre ${data.council.school_year}`;
   const studentCount = selectedStudent ? 1 : data.students.length;
+
+  if (data.council.council_kind === "final") {
+    const closingData = selectedStudent ? { ...data, students: [selectedStudent] } : data;
+    return <CouncilStudentsPrintShell backHref={`/hub/conselhos/${councilId}/turmas/${classId}`} documentTitle={selectedStudent ? `${selectedStudent.name} - Conselho final ${data.council.school_year}` : `Turma ${data.class.display_name} - Conselho final ${data.council.school_year}`} studentCount={studentCount}>
+      <ClosingCouncilPrintDocument data={closingPrintDataFromWorkspace(closingData)} report="decisions" className={data.class.display_name} />
+    </CouncilStudentsPrintShell>;
+  }
 
   return <CouncilStudentsPrintShell backHref={`/hub/conselhos/${councilId}/turmas/${classId}`} documentTitle={documentTitle} studentCount={studentCount}>
     <CouncilStudentsPrintDocument data={data} enrollmentId={enrollmentId} />

@@ -112,7 +112,7 @@ export function FlowTargetBar({
   onSaveTarget,
   compact = false,
 }: {
-  summary: FinalCouncilSummary;
+  summary: Pick<FinalCouncilSummary, "flowRate" | "targetRate" | "targetGapPoints" | "flowApproved" | "eligible" | "noResult" | "studentsNeededForTarget">;
   label?: string;
   editable?: boolean;
   saving?: boolean;

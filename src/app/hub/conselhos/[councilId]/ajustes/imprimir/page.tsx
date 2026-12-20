@@ -14,6 +14,7 @@ import {
 import { PrintClassMultiSelect } from "@/components/class-council/PrintClassMultiSelect";
 import { councilFetch } from "@/lib/class-council/client";
 import { shortSubjectName } from "@/lib/class-council/presentation";
+import { ClosingOverviewPrint } from "@/components/class-council/ClosingPrintPage";
 
 export default function CouncilAdjustmentsPrintPage() {
   const { councilId } = useParams<{ councilId: string }>();
@@ -161,6 +162,9 @@ export default function CouncilAdjustmentsPrintPage() {
     </div>
   );
 
+  if (data.council.council_kind === "final") {
+    return <ClosingOverviewPrint data={data as unknown as Parameters<typeof ClosingOverviewPrint>[0]["data"]} report="adjustments" backHref={`/hub/conselhos/${councilId}`} compact={compact} onCompactChange={setCompact} />;
+  }
   return (
     <CouncilPrintShell
       backHref={`/hub/conselhos/${councilId}`}

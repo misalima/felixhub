@@ -48,14 +48,16 @@ type DashboardInputs = {
 export async function listDashboardPeriods(): Promise<DashboardPeriod[]> {
   const { data, error } = await supabaseAdmin
     .from("class_councils")
-    .select("id, school_year, term")
+    .select("id, school_year, term, council_kind")
     .not("current_import_id", "is", null)
     .is("archived_at", null)
     .order("school_year", { ascending: false })
     .order("term", { ascending: false })
     .order("id");
   assertNoError(error);
-  return (data ?? []).map((item) => ({ councilId: item.id, year: item.school_year, term: item.term }));
+  return (data ?? [])
+    .filter((item) => item.council_kind !== "final")
+    .map((item) => ({ councilId: item.id, year: item.school_year, term: item.term }));
 }
 
 function findDashboardPeriod<T extends DashboardPeriod>(periods: T[], filters: DashboardFilters): T | null {

@@ -4,8 +4,20 @@ export type CouncilClassOption = { id: string; official_code: string; display_na
 export type ActivitiesStatus = "not_informed" | "regular" | "irregular" | "does_not_do";
 export type AttendanceSituation = "regular" | "infrequent" | "dropout" | "transferred";
 export type InterventionStatus = "pending" | "in_progress" | "completed" | "cancelled";
-export type FinalResultOverride = "approved" | "partial_progression" | "failed_grade" | "failed_attendance";
-export type FinalStudentStatus = FinalResultOverride | "no_result" | "dropout" | "transferred";
+export type CouncilKind = "bimester" | "final";
+export type FinalResultOverride = "approved" | "partial_progression" | "failed_grade" | "failed_attendance" | "conditional_approval";
+export type ClosingCouncilStatus =
+  | "approved"
+  | "partial_progression"
+  | "conditional_approval"
+  | "pending_decision"
+  | "failed_grade"
+  | "failed_attendance"
+  | "dropout"
+  | "transferred";
+export type ClosingSubjectDecision = "approved" | "failed" | "pending_exam";
+export type ClosingSubjectSituation = "approved" | "failed" | "pending_exam" | "not_assessed";
+export type FinalStudentStatus = Exclude<FinalResultOverride, "conditional_approval"> | "no_result" | "dropout" | "transferred";
 export type FinalSubjectStatus = "approved" | "final_exam" | "failed" | "no_result" | "not_assessed";
 export type FinalAdjustmentType = "approve" | "allow_final_exam";
 export type FinalAdjustmentSource = "manual" | "itinerary" | null;
@@ -263,6 +275,51 @@ export type FinalCouncilSummary = {
   targetGapPoints: number | null;
   studentsNeededForTarget: number;
 };
+export type ClosingSubjectEvaluation = {
+  subjectId: string;
+  subjectName: string;
+  isItinerary: boolean;
+  accumulatedPoints: number;
+  annualAverage: number | null;
+  situation: ClosingSubjectSituation;
+  decision: ClosingSubjectDecision | null;
+  inherited: boolean;
+  itineraryAdjustment: boolean;
+  canDecide: boolean;
+};
+
+export type ClosingStudentEvaluation = {
+  status: ClosingCouncilStatus;
+  automaticStatus: ClosingCouncilStatus;
+  isManualOverride: boolean;
+  gradeLevel: 1 | 2 | 3 | null;
+  reasonLabel: string | null;
+  needsDeliberation: boolean;
+  subjects: ClosingSubjectEvaluation[];
+  failedSubjects: ClosingSubjectEvaluation[];
+  pendingExamSubjects: ClosingSubjectEvaluation[];
+  approvedByDecisionSubjects: ClosingSubjectEvaluation[];
+  countsAsFlowApproved: boolean;
+  countsInFlowDenominator: boolean;
+};
+
+export type ClosingCouncilSummary = {
+  total: number;
+  approved: number;
+  partialProgression: number;
+  conditionalApproval: number;
+  pendingDecision: number;
+  notApproved: number;
+  failedGrade: number;
+  failedAttendance: number;
+  dropout: number;
+  transferred: number;
+  forDeliberation: number;
+  flowApproved: number;
+  eligible: number;
+  flowRate: number | null;
+};
+
 export type Student = {
   enrollmentId: string;
   studentId: string;
@@ -282,6 +339,8 @@ export type Student = {
   nextYearNotes?: string | null;
   gradeAdjustmentSubjectIds?: string[];
   allowFinalExamSubjectIds?: string[];
+  failedSubjectIds?: string[];
+  inheritedAdjustmentSubjectIds?: string[];
   alerts: StudentAlerts;
   results: Result[];
   behaviors: Behavior[];
@@ -291,6 +350,7 @@ export type ClassWorkspaceData = {
   council: {
     id: string;
     term: number;
+    council_kind?: CouncilKind;
     status: string;
     school_year: number;
     meeting_date: string;

@@ -846,6 +846,7 @@ export type Database = {
           created_by: string
           enrollment_id: string
           id: string
+          inherited_from_fourth_term: boolean
           subject_id: string
           updated_at: string
           updated_by: string | null
@@ -856,6 +857,7 @@ export type Database = {
           created_by: string
           enrollment_id: string
           id?: string
+          inherited_from_fourth_term?: boolean
           subject_id: string
           updated_at?: string
           updated_by?: string | null
@@ -866,6 +868,7 @@ export type Database = {
           created_by?: string
           enrollment_id?: string
           id?: string
+          inherited_from_fourth_term?: boolean
           subject_id?: string
           updated_at?: string
           updated_by?: string | null
@@ -904,9 +907,11 @@ export type Database = {
       class_councils: {
         Row: {
           archived_at: string | null
+          closing_inheritance_completed_at: string | null
           completed_at: string | null
           completed_by: string | null
           consider_formative_itineraries: boolean
+          council_kind: string
           created_at: string
           created_by: string
           criteria: Json
@@ -923,9 +928,11 @@ export type Database = {
         }
         Insert: {
           archived_at?: string | null
+          closing_inheritance_completed_at?: string | null
           completed_at?: string | null
           completed_by?: string | null
           consider_formative_itineraries?: boolean
+          council_kind?: string
           created_at?: string
           created_by: string
           criteria?: Json
@@ -942,9 +949,11 @@ export type Database = {
         }
         Update: {
           archived_at?: string | null
+          closing_inheritance_completed_at?: string | null
           completed_at?: string | null
           completed_by?: string | null
           consider_formative_itineraries?: boolean
+          council_kind?: string
           created_at?: string
           created_by?: string
           criteria?: Json
@@ -1547,6 +1556,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      copy_fourth_term_decisions_to_closing_council: {
+        Args: { p_council_id: string }
+        Returns: undefined
+      }
       complete_class_council_class: {
         Args: { p_actor_id: string; p_class_id: string; p_council_id: string }
         Returns: { id: string; status: string; completed_at: string }[]
