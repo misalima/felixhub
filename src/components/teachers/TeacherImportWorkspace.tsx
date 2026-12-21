@@ -152,11 +152,11 @@ export function TeacherImportWorkspace() {
         <Button variant="ghost" asChild className="mb-4 -ml-2">
           <Link href={registryHref}><ArrowLeft className="h-4 w-4" />Voltar para professores</Link>
         </Button>
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <PageHeader
             icon={Upload}
             title="Importar lotação"
-            description="Envie o Relatório de Professores por Turma do SIGEduc, em PDF ou .xls, ou a planilha modelo preenchida. Confira a prévia antes de confirmar."
+            description="Confira a prévia antes de confirmar a lotação."
             className="mb-0"
           />
           <div className="flex items-center gap-2">
@@ -171,41 +171,69 @@ export function TeacherImportWorkspace() {
         </div>
 
         <section className="mt-6 rounded-2xl border bg-white p-5 dark:bg-card">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-semibold">Arquivo da lotação</h2>
-              <p className="mt-1 text-sm text-muted-foreground">A planilha modelo vem preenchida com as turmas, as disciplinas e os professores já cadastrados em {year}.</p>
+          <h2 className="font-semibold">Arquivo da lotação</h2>
+
+          <fieldset className="mt-4">
+            <legend className="mb-2 text-sm font-medium">Origem</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {([
+                { value: "sigeduc", title: "Relatório do SIGEduc", detail: "PDF ou .xls", icon: FileText },
+                { value: "template", title: "Planilha modelo", detail: "Arquivo .xlsx", icon: FileSpreadsheet },
+              ] as const).map((option) => {
+                const selected = source === option.value;
+                const Icon = option.icon;
+                return (
+                  <label
+                    key={option.value}
+                    className={`flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${selected ? "border-primary bg-primary/5" : "border-slate-300 hover:bg-muted/50 dark:border-slate-600"}`}
+                  >
+                    <input
+                      type="radio"
+                      name="teacher-import-source"
+                      value={option.value}
+                      checked={selected}
+                      className="size-4 accent-primary"
+                      onChange={() => { setSource(option.value); setPreview(null); setFile(null); }}
+                    />
+                    <Icon className={`h-5 w-5 shrink-0 ${selected ? "text-primary" : "text-muted-foreground"}`} />
+                    <span className="min-w-0">
+                      <span className="block font-medium">{option.title}</span>
+                      <span className="block text-xs text-muted-foreground">{option.detail}</span>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
-            <Button variant="outline" asChild>
-              <a href={`/api/teachers/template?year=${year}`} download><Download className="h-4 w-4" />Baixar planilha modelo</a>
-            </Button>
-          </div>
-          <div className="mt-4 grid gap-4 md:grid-cols-[220px_1fr_auto] md:items-end">
-            <div>
-              <Label htmlFor="teacher-import-source" className="mb-1 block text-sm">Origem</Label>
-              <Select value={source} onValueChange={(value) => { setSource(value as "sigeduc" | "template"); setPreview(null); setFile(null); }}>
-                <SelectTrigger id="teacher-import-source" aria-label="Origem" className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="sigeduc">Relatório do SIGEduc</SelectItem>
-                  <SelectItem value="template">Planilha modelo</SelectItem>
-                </SelectContent>
-              </Select>
+          </fieldset>
+
+          {source === "template" && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/40 px-4 py-3">
+              <p className="text-sm text-muted-foreground">
+                A planilha modelo vem preenchida com as turmas, as disciplinas e os professores já cadastrados em {year}.
+              </p>
+              <Button variant="outline" asChild className="h-11 sm:h-9">
+                <a href={`/api/teachers/template?year=${year}`} download><Download className="h-4 w-4" />Baixar planilha modelo</a>
+              </Button>
             </div>
-            <label className="flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed px-4 py-3 hover:border-primary/50">
-              {source === "sigeduc" ? <FileText className="h-6 w-6 text-primary" /> : <FileSpreadsheet className="h-6 w-6 text-primary" />}
-              <span className="min-w-0">
-                <span className="block truncate font-medium">{file?.name ?? (source === "sigeduc" ? "Selecionar PDF ou .xls do SIGEduc" : "Selecionar planilha modelo .xlsx")}</span>
-                <span className="block text-xs text-muted-foreground">Máximo de 25 MiB. O arquivo original não é armazenado.</span>
-              </span>
-              <input
-                key={source}
-                type="file"
-                className="sr-only"
-                accept={source === "sigeduc" ? ".pdf,.xls,application/pdf,application/vnd.ms-excel,text/html" : ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
-                onChange={chooseFile}
-              />
-            </label>
-            <Button onClick={generatePreview} disabled={!file || busy}>
+          )}
+
+          <label className="mt-4 flex min-h-20 cursor-pointer items-center justify-center gap-3 rounded-xl border-2 border-dashed px-4 py-4 text-center transition-colors hover:border-primary/50 hover:bg-muted/30 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+            {source === "sigeduc" ? <FileText className="h-6 w-6 shrink-0 text-primary" /> : <FileSpreadsheet className="h-6 w-6 shrink-0 text-primary" />}
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{file?.name ?? (source === "sigeduc" ? "Selecionar PDF ou .xls do SIGEduc" : "Selecionar planilha modelo .xlsx")}</span>
+              <span className="block text-xs text-muted-foreground">Máximo de 25 MiB. O arquivo original não é armazenado.</span>
+            </span>
+            <input
+              key={source}
+              type="file"
+              className="sr-only"
+              accept={source === "sigeduc" ? ".pdf,.xls,application/pdf,application/vnd.ms-excel,text/html" : ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+              onChange={chooseFile}
+            />
+          </label>
+
+          <div className="mt-4 flex justify-end">
+            <Button className="h-11 sm:h-9" onClick={generatePreview} disabled={!file || busy}>
               {busy && !preview ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Gerar prévia
             </Button>
           </div>
