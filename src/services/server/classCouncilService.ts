@@ -18,6 +18,7 @@ import { hasPedagogicalContent } from "@/lib/class-council/studentRecord";
 import { CouncilDomainError, optionalText } from "@/lib/class-council/validation";
 import { assertCouncilCanComplete, assertCouncilCanReopen, findNextOpenClass } from "@/lib/class-council/stateRules";
 import { downloadImportFile } from "@/services/server/classCouncilImportService";
+import { applyAssignmentsAfterPerformanceImport } from "@/services/server/teacherAssignmentService";
 import { listStudentOccurrenceSummaries } from "@/services/server/studentOccurrenceService";
 import type { ActivitiesStatus, AttendanceSituation, BehaviorCategory, ClosingCouncilSummary, ClosingStudentEvaluation, CouncilClassOption, FinalCouncilSummary, FinalResultOverride, FinalStudentEvaluation, InterventionStatus } from "@/types/class-council";
 import type { Database, Json } from "@/types/database.types";
@@ -407,6 +408,7 @@ export async function getCouncilOverview(councilId: string, { includeReportData 
   if (isClosingCouncil(councilRow) && councilRow.current_import_id && !councilRow.closing_inheritance_completed_at) {
     const { error: inheritanceError } = await supabaseAdmin.rpc("copy_fourth_term_decisions_to_closing_council", { p_council_id: councilId });
     if (inheritanceError) console.error("Falha ao copiar decisões do 4º bimestre para o conselho final:", inheritanceError.message);
+    await applyAssignmentsAfterPerformanceImport(councilId);
     const { data: refreshed } = await supabaseAdmin
       .from("class_councils")
       .select("consider_formative_itineraries, flow_target_rate, closing_inheritance_completed_at")
@@ -985,6 +987,7 @@ export async function getClassWorkspace(councilId: string, classId: string) {
   if (isClosingCouncil(councilRow) && !councilRow.closing_inheritance_completed_at) {
     const { error: inheritanceError } = await supabaseAdmin.rpc("copy_fourth_term_decisions_to_closing_council", { p_council_id: councilId });
     if (inheritanceError) console.error("Falha ao copiar decisões do 4º bimestre para o conselho final:", inheritanceError.message);
+    await applyAssignmentsAfterPerformanceImport(councilId);
     const { data: refreshed } = await supabaseAdmin.from("class_councils").select("consider_formative_itineraries, flow_target_rate").eq("id", councilId).maybeSingle();
     if (refreshed) {
       councilRow.consider_formative_itineraries = refreshed.consider_formative_itineraries;

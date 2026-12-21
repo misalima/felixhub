@@ -789,7 +789,9 @@ export type Database = {
           display_name: string
           id: string
           normalized_name: string
+          teacher_id: string | null
           teacher_name: string | null
+          teacher_source: string | null
           updated_at: string
           updated_by: string | null
         }
@@ -800,7 +802,9 @@ export type Database = {
           display_name: string
           id?: string
           normalized_name: string
+          teacher_id?: string | null
           teacher_name?: string | null
+          teacher_source?: string | null
           updated_at?: string
           updated_by?: string | null
         }
@@ -811,7 +815,9 @@ export type Database = {
           display_name?: string
           id?: string
           normalized_name?: string
+          teacher_id?: string | null
           teacher_name?: string | null
+          teacher_source?: string | null
           updated_at?: string
           updated_by?: string | null
         }
@@ -1510,6 +1516,165 @@ export type Database = {
           },
         ]
       }
+      teacher_assignment_imports: {
+        Row: {
+          base_version: number
+          blocking_error_count: number
+          confirmed_at: string | null
+          confirmed_by: string | null
+          created_at: string
+          created_by: string
+          file_format: string
+          id: string
+          original_file_name: string
+          preview: Json
+          school_year: number
+          source: string
+          status: string
+          summary: Json
+          updated_at: string
+        }
+        Insert: {
+          base_version: number
+          blocking_error_count?: number
+          confirmed_at?: string | null
+          confirmed_by?: string | null
+          created_at?: string
+          created_by: string
+          file_format: string
+          id?: string
+          original_file_name: string
+          preview?: Json
+          school_year: number
+          source: string
+          status?: string
+          summary?: Json
+          updated_at?: string
+        }
+        Update: {
+          base_version?: number
+          blocking_error_count?: number
+          confirmed_at?: string | null
+          confirmed_by?: string | null
+          created_at?: string
+          created_by?: string
+          file_format?: string
+          id?: string
+          original_file_name?: string
+          preview?: Json
+          school_year?: number
+          source?: string
+          status?: string
+          summary?: Json
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      teacher_assignment_versions: {
+        Row: {
+          school_year: number
+          updated_at: string
+          version: number
+        }
+        Insert: {
+          school_year: number
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          school_year?: number
+          updated_at?: string
+          version?: number
+        }
+        Relationships: []
+      }
+      teacher_assignments: {
+        Row: {
+          allocated_on: string | null
+          class_official_code: string
+          component_status: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          school_year: number
+          source: string
+          subject_display_name: string
+          subject_normalized_name: string
+          teacher_id: string
+          updated_at: string
+          updated_by: string | null
+          workload: number | null
+        }
+        Insert: {
+          allocated_on?: string | null
+          class_official_code: string
+          component_status?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          school_year: number
+          source: string
+          subject_display_name: string
+          subject_normalized_name: string
+          teacher_id: string
+          updated_at?: string
+          updated_by?: string | null
+          workload?: number | null
+        }
+        Update: {
+          allocated_on?: string | null
+          class_official_code?: string
+          component_status?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          school_year?: number
+          source?: string
+          subject_display_name?: string
+          subject_normalized_name?: string
+          teacher_id?: string
+          updated_at?: string
+          updated_by?: string | null
+          workload?: number | null
+        }
+        Relationships: []
+      }
+      teachers: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          display_name: string
+          full_name: string
+          id: string
+          is_active: boolean
+          normalized_name: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          display_name: string
+          full_name: string
+          id?: string
+          is_active?: boolean
+          normalized_name: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          display_name?: string
+          full_name?: string
+          id?: string
+          is_active?: boolean
+          normalized_name?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       students: {
         Row: {
           canonical_name: string
@@ -1657,6 +1822,31 @@ export type Database = {
           p_teachers: Json
         }
         Returns: boolean
+      }
+      apply_teacher_assignments_to_council: {
+        Args: { p_council_id: string }
+        Returns: number
+      }
+      apply_teacher_registry_changes: {
+        Args: {
+          p_actor_id: string
+          p_expected_version: number | null
+          p_operations: Json
+          p_school_year: number
+        }
+        Returns: Json
+      }
+      confirm_teacher_assignment_import: {
+        Args: {
+          p_actor_id: string
+          p_import_id: string
+          p_operations: Json
+        }
+        Returns: Json
+      }
+      current_teacher_assignment_version: {
+        Args: { p_school_year: number }
+        Returns: number
       }
     }
     Enums: {
