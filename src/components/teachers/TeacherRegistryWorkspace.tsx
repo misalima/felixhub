@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -36,6 +37,33 @@ import {
 import { HubHeader } from "@/components/hub/HubHeader";
 import { PageHeader } from "@/components/hub/PageHeader";
 import { councilFetch } from "@/lib/class-council/client";
+import { titleCaseName } from "@/lib/teachers/names";
+
+const SUBJECT_ACRONYMS = new Set(["PIT", "TAC", "LGG", "CHS", "MAT", "CNT", "EJA"]);
+const SUBJECT_LOWERCASE_WORDS = new Set(["a", "as", "com", "da", "das", "de", "do", "dos", "e", "em", "na", "nas", "no", "nos", "o", "os", "para"]);
+
+/** Mostra nomes e disciplinas gravados em maiúsculas com iniciais maiúsculas, preservando siglas. */
+function readableText(value: string) {
+  const text = value.trim();
+  if (!text || text !== text.toLocaleUpperCase("pt-BR")) return text;
+  return text
+    .toLocaleLowerCase("pt-BR")
+    .split(/(\s+)/)
+    .map((word, index) => {
+      if (!word.trim()) return word;
+      const bare = word.replace(/[()]/g, "").toLocaleUpperCase("pt-BR");
+      if (SUBJECT_ACRONYMS.has(bare)) return word.toLocaleUpperCase("pt-BR");
+      if (index > 0 && SUBJECT_LOWERCASE_WORDS.has(word)) return word;
+      return word.charAt(0).toLocaleUpperCase("pt-BR") + word.slice(1);
+    })
+    .join("");
+}
+
+function readableName(value: string) {
+  const text = value.trim();
+  if (!text || text !== text.toLocaleUpperCase("pt-BR")) return text;
+  return titleCaseName(text);
+}
 
 type RegistryAssignment = {
   key: string;
@@ -73,6 +101,38 @@ const sourceHints: Record<string, string> = {
 };
 
 const controlClass = "border-slate-400 dark:border-slate-500";
+const NO_TEACHER = "__sem_professor__";
+
+function ExpandablePanel({
+  open,
+  id,
+  className,
+  children,
+}: {
+  open: boolean;
+  id: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          key="panel"
+          id={id}
+          initial={{ height: 0 }}
+          animate={{ height: "auto" }}
+          exit={{ height: 0 }}
+          transition={reduceMotion ? { duration: 0 } : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className="overflow-hidden"
+        >
+          <div className={className}>{children}</div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
 
 function normalizeSearch(value: string) {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("pt-BR").trim();
@@ -156,6 +216,7 @@ export function TeacherRegistryWorkspace() {
             registry={registry}
             reload={() => load(year)}
             year={year}
+            searchParams={searchParams}
             onDirtyChange={(dirty) => { dirtyRef.current = dirty; }}
           />
         )}
@@ -188,18 +249,22 @@ function RegistryPanel({
   reload,
   year,
   onDirtyChange,
+  searchParams,
 }: {
   registry: Registry;
   reload: () => Promise<void>;
   year: number;
   onDirtyChange: (dirty: boolean) => void;
+  searchParams: ReturnType<typeof useSearchParams>;
 }) {
   const [classFilter, setClassFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [openClasses, setOpenClasses] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [displayDrafts, setDisplayDrafts] = useState<Record<string, string>>({});
+  const [teacherSearch, setTeacherSearch] = useState("");
+  const [openTeachers, setOpenTeachers] = useState<Record<string, boolean>>({});
+  const [tab, setTab] = useState(() => searchParams.get("tab") === "lotacao" ? "assignments" : "teachers");
   const [overwriteRows, setOverwriteRows] = useState<Record<string, boolean>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savingAll, setSavingAll] = useState(false);
@@ -211,7 +276,12 @@ function RegistryPanel({
   }, [registry]);
 
   const classes = useMemo(() => [...new Map(registry.assignments.map((item) => [item.classCode, item.className])).entries()].sort((a, b) => a[1].localeCompare(b[1], "pt-BR", { numeric: true })), [registry.assignments]);
-  const teacherNames = registry.teachers.map((teacher) => teacher.displayName);
+  const teacherOptions = [...registry.teachers]
+    .sort((a, b) => a.displayName.localeCompare(b.displayName, "pt-BR"))
+    .map((teacher) => ({
+      value: teacher.displayName,
+      label: readableName(teacher.displayName),
+    }));
   const query = normalizeSearch(search);
 
   const assignmentChanged = useCallback((row: RegistryAssignment) => {
@@ -219,8 +289,7 @@ function RegistryPanel({
   }, [drafts]);
 
   const changedAssignments = registry.assignments.filter(assignmentChanged);
-  const changedTeachers = registry.teachers.filter((teacher) => (displayDrafts[teacher.id] ?? teacher.displayName).trim() !== teacher.displayName);
-  const pendingCount = changedAssignments.length + changedTeachers.length;
+  const pendingCount = changedAssignments.length;
   const missingCount = registry.assignments.filter((row) => !row.teacherName?.trim()).length;
   const busy = savingAll || savingKey !== null;
 
@@ -359,32 +428,6 @@ function RegistryPanel({
     }
   }
 
-  async function saveDisplayName(teacherId: string, version = versionRef.current) {
-    const result = await councilFetch<{ version?: number }>(`/api/teachers/${teacherId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ displayName: displayDrafts[teacherId], schoolYear: registry.schoolYear, expectedVersion: version }),
-    });
-    if (typeof result?.version === "number") versionRef.current = result.version;
-    setDisplayDrafts((current) => {
-      const next = { ...current };
-      delete next[teacherId];
-      return next;
-    });
-  }
-
-  async function saveOneDisplayName(teacherId: string) {
-    setSavingKey(teacherId);
-    try {
-      await saveDisplayName(teacherId);
-      await reload();
-      toast.success("Nome de exibição atualizado nos conselhos abertos.");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível salvar o nome de exibição.");
-    } finally {
-      setSavingKey(null);
-    }
-  }
-
   async function saveAll() {
     const empty = changedAssignments.filter((row) => !(drafts[row.key] ?? row.teacherName ?? "").trim());
     if (empty.length === 1) {
@@ -395,12 +438,6 @@ function RegistryPanel({
       toast.error("Há campos de professor vazios. Use “Remover” na disciplina para tirar o professor, ou preencha o nome.");
       return;
     }
-    const blankDisplay = changedTeachers.some((teacher) => !(displayDrafts[teacher.id] ?? "").trim());
-    if (blankDisplay) {
-      toast.error("Informe o nome de exibição antes de salvar.");
-      return;
-    }
-
     setSavingAll(true);
     let saved = 0;
     try {
@@ -410,10 +447,6 @@ function RegistryPanel({
           version: versionRef.current,
         });
         clearAssignmentDraft(row.key);
-        saved += 1;
-      }
-      for (const teacher of changedTeachers) {
-        await saveDisplayName(teacher.id);
         saved += 1;
       }
       await reload();
@@ -428,7 +461,6 @@ function RegistryPanel({
 
   function discardChanges() {
     setDrafts({});
-    setDisplayDrafts({});
     setOverwriteRows({});
   }
 
@@ -495,18 +527,28 @@ function RegistryPanel({
   }
 
   function renderInput(row: RegistryAssignment) {
-    const value = drafts[row.key] ?? row.teacherName ?? "";
+    const value = (drafts[row.key] ?? row.teacherName ?? "").trim();
+    const known = teacherOptions.some((option) => option.value === value);
+    const options = value && !known ? [...teacherOptions, { value, label: readableName(value) }] : teacherOptions;
     return (
-      <Input
-        list="teacher-registry-names"
-        autoComplete="off"
-        className={`h-11 min-w-0 md:h-9 md:min-w-48 ${controlClass}`}
-        aria-label={`Professor de ${row.subject} em ${row.className}`}
-        value={value}
-        placeholder="Sem professor"
-        onChange={(event) => setDrafts((current) => ({ ...current, [row.key]: event.target.value }))}
-        onKeyDown={(event) => { if (event.key === "Enter" && assignmentChanged(row)) void saveAssignment(row); }}
-      />
+      <Select
+        value={value || NO_TEACHER}
+        disabled={busy}
+        onValueChange={(next) => setDrafts((current) => ({ ...current, [row.key]: next === NO_TEACHER ? "" : next }))}
+      >
+        <SelectTrigger
+          className={`h-11 w-full min-w-0 md:h-9 md:min-w-48 ${controlClass}`}
+          aria-label={`Professor de ${readableText(row.subject)} em ${row.className}`}
+        >
+          <SelectValue placeholder="Sem professor" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NO_TEACHER}>Sem professor</SelectItem>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     );
   }
 
@@ -515,14 +557,13 @@ function RegistryPanel({
 
   return (
     <section className="mt-6 min-w-0">
-      <datalist id="teacher-registry-names">{teacherNames.map((name) => <option key={name} value={name} />)}</datalist>
-      <Tabs defaultValue="assignments" className="min-w-0">
+      <Tabs value={tab} onValueChange={setTab} className="min-w-0">
         <div className="flex items-center justify-between gap-3">
           <TabsList className="h-auto max-w-full flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto">
-            <TabsTrigger value="assignments" className="min-h-11 px-3 sm:min-h-8">Lotação</TabsTrigger>
-            <TabsTrigger value="display-names" className="min-h-11 px-3 sm:min-h-8">
-              Nomes de exibição ({registry.teachers.length})
-              {changedTeachers.length > 0 && <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">{changedTeachers.length} não salva{changedTeachers.length === 1 ? "" : "s"}</span>}
+            <TabsTrigger value="teachers" className="min-h-11 px-3 sm:min-h-8">Professores ({registry.teachers.filter((teacher) => teacher.assignmentCount > 0).length})</TabsTrigger>
+            <TabsTrigger value="assignments" className="min-h-11 px-3 sm:min-h-8">
+              Lotação
+              {changedAssignments.length > 0 && <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">{changedAssignments.length} não salva{changedAssignments.length === 1 ? "" : "s"}</span>}
             </TabsTrigger>
           </TabsList>
           <DropdownMenu>
@@ -531,16 +572,32 @@ function RegistryPanel({
                 <Ellipsis className="h-5 w-5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-80">
+            <DropdownMenuContent align="end" className="w-52">
               <DropdownMenuItem asChild>
-                <Link href={`/hub/professores/conselhos-concluidos?year=${year}`} className="flex flex-col items-start gap-1">
-                  <span>Exceção: alterar professores de conselhos concluídos</span>
-                  <span className="text-xs whitespace-normal text-muted-foreground">Conselhos concluídos mantêm os professores registrados no encerramento.</span>
-                </Link>
+                <Link href={`/hub/professores/nomes-de-exibicao?year=${year}`}>Nomes de exibição</Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/hub/professores/conselhos-concluidos?year=${year}`}>Conselhos concluídos</Link>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        <TabsContent value="teachers" className="min-w-0">
+          <TeacherSummary
+            registry={registry}
+            search={teacherSearch}
+            onSearch={setTeacherSearch}
+            openTeachers={openTeachers}
+            onOpenChange={setOpenTeachers}
+            onOpenAssignments={(teacherName) => {
+              setSearch(teacherName);
+              setClassFilter("all");
+              setOnlyMissing(false);
+              setTab("assignments");
+            }}
+          />
+        </TabsContent>
 
         <TabsContent value="assignments" className="min-w-0">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -554,7 +611,7 @@ function RegistryPanel({
 
         <div className="mt-3 min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card">
           <p className="max-w-[75ch] text-sm text-muted-foreground">
-            Escolha uma turma para ver qual professor leciona cada disciplina. As correções feitas aqui ficam marcadas como manuais e são preservadas nas próximas importações.
+            Abra uma turma para ver ou corrigir o professor de cada disciplina. As correções manuais são preservadas nas próximas importações.
           </p>
 
           <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_220px_auto] md:items-end">
@@ -588,7 +645,7 @@ function RegistryPanel({
           </div>
 
           <p className="mt-3 text-xs text-muted-foreground">
-            A coluna Origem indica de onde veio o professor. “Correção manual” é uma alteração feita nesta página e permanece nas próximas importações.
+            A coluna Origem indica de onde veio o professor.
           </p>
 
           {registry.assignments.length === 0 ? (
@@ -596,22 +653,23 @@ function RegistryPanel({
           ) : groups.length === 0 ? (
             <p className="mt-6 text-sm text-muted-foreground">Nenhuma disciplina corresponde à busca ou aos filtros.</p>
           ) : (
-            <div className="mt-4 space-y-2">
+            <div className="mt-4">
               {groups.length > 1 && (
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" size="sm" className="h-11 sm:h-9" onClick={() => setOpenClasses(Object.fromEntries(groups.map((group) => [group.classCode, true])))}>Abrir todas</Button>
                   <Button variant="ghost" size="sm" className="h-11 sm:h-9" onClick={() => setOpenClasses(Object.fromEntries(groups.map((group) => [group.classCode, false])))}>Recolher todas</Button>
                 </div>
               )}
+              <div className={groups.length > 1 ? "mt-2 divide-y overflow-hidden rounded-xl border" : "divide-y overflow-hidden rounded-xl border"}>
               {groups.map((group) => {
                 const open = isGroupOpen(group.classCode);
                 const groupMissing = registry.assignments.filter((row) => row.classCode === group.classCode && !row.teacherName?.trim()).length;
                 const groupPending = group.rows.filter(assignmentChanged).length;
                 return (
-                  <div key={group.classCode} className="min-w-0 overflow-hidden rounded-xl border">
+                  <div key={group.classCode} className="min-w-0">
                     <button
                       type="button"
-                      className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-2 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                       aria-expanded={open}
                       aria-controls={`class-group-${group.classCode}`}
                       onClick={() => setOpenClasses((current) => ({ ...current, [group.classCode]: !open }))}
@@ -624,19 +682,18 @@ function RegistryPanel({
                         <span>{group.rows.length} {group.rows.length === 1 ? "disciplina" : "disciplinas"}</span>
                         {groupMissing > 0 && <Badge variant="outline">{groupMissing} sem professor</Badge>}
                         {groupPending > 0 && <Badge variant="secondary">{groupPending} não salva{groupPending === 1 ? "" : "s"}</Badge>}
-                        <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
+                        <ChevronDown className={`h-4 w-4 transition-transform duration-300 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
                       </span>
                     </button>
 
-                    {open && (
-                      <div id={`class-group-${group.classCode}`} className="border-t px-3 pb-3 sm:px-4">
-                        <div className="mt-3 space-y-3 md:hidden">
+                    <ExpandablePanel open={open} id={`class-group-${group.classCode}`} className="border-t px-3 pb-3 sm:px-4">
+                        <div className="mt-2 divide-y md:hidden">
                           {group.rows.map((row) => {
                             const changed = assignmentChanged(row);
                             return (
-                              <div key={row.key} className={`rounded-xl border p-3 ${changed ? "border-amber-500/70 bg-amber-50/40 dark:bg-amber-950/10" : ""}`}>
+                              <div key={row.key} className={`py-3 ${changed ? "bg-amber-50/40 dark:bg-amber-950/10" : ""}`}>
                                 <div className="flex items-start justify-between gap-2">
-                                  <p className="font-medium">{row.subject}</p>
+                                  <p className="font-medium">{readableText(row.subject)}</p>
                                   <div className="flex flex-col items-end gap-1">
                                     <span className="text-xs text-muted-foreground" title={row.source ? sourceHints[row.source] : undefined}>{row.source ? sourceLabels[row.source] ?? row.source : "—"}</span>
                                     {!row.inCouncils && <Badge variant="outline">Fora dos conselhos</Badge>}
@@ -652,7 +709,13 @@ function RegistryPanel({
                         </div>
 
                         <div className="mt-2 hidden max-w-full overflow-x-auto md:block">
-                          <table className="w-full text-sm">
+                          <table className="w-full table-fixed text-sm">
+                            <colgroup>
+                              <col className="w-[36%]" />
+                              <col className="w-[30%]" />
+                              <col className="w-[16%]" />
+                              <col className="w-[18%]" />
+                            </colgroup>
                             <thead className="text-left text-muted-foreground">
                               <tr className="border-b">
                                 <th scope="col" className="py-2 pr-3">Disciplina</th>
@@ -667,7 +730,7 @@ function RegistryPanel({
                                 return (
                                   <tr key={row.key} className={`border-b align-top last:border-0 ${changed ? "bg-amber-50/50 dark:bg-amber-950/10" : ""}`}>
                                     <td className="py-2 pr-3">
-                                      {row.subject}
+                                      {readableText(row.subject)}
                                       {!row.inCouncils && <Badge variant="outline" className="ml-2">Fora dos conselhos</Badge>}
                                     </td>
                                     <td className="py-2 pr-3">
@@ -683,11 +746,11 @@ function RegistryPanel({
                             </tbody>
                           </table>
                         </div>
-                      </div>
-                    )}
+                    </ExpandablePanel>
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
         </div>
@@ -712,89 +775,6 @@ function RegistryPanel({
         </details>
         </TabsContent>
 
-        <TabsContent value="display-names" className="min-w-0">
-          <div className="min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card">
-          <h2 className="font-semibold">Nomes de exibição dos professores ({registry.teachers.length})</h2>
-          <p className="mt-2 max-w-[75ch] text-sm text-muted-foreground">O nome de exibição é o nome curto que aparece na lotação e nos conselhos abertos, como “José Wilson”. Altere esse nome aqui para mudar como o professor aparece em todas as turmas em que leciona. Para trocar quem leciona uma disciplina, altere o professor na aba Lotação.</p>
-          <div className="mt-4 space-y-3 md:hidden">
-            {registry.teachers.map((teacher) => {
-              const value = displayDrafts[teacher.id] ?? teacher.displayName;
-              const changed = value.trim() !== teacher.displayName;
-              return (
-                <div key={teacher.id} className={`rounded-xl border p-3 ${changed ? "border-amber-500/70" : ""}`}>
-                  <p className="font-medium">{teacher.fullName}</p>
-                  <p className="text-sm text-muted-foreground">{teacher.assignmentCount} {teacher.assignmentCount === 1 ? "lotação" : "lotações"}</p>
-                  <label className="mt-3 block text-sm text-muted-foreground" htmlFor={`mobile-display-${teacher.id}`}>Nome de exibição</label>
-                  <Input
-                    id={`mobile-display-${teacher.id}`}
-                    aria-label={`Nome de exibição de ${teacher.fullName}`}
-                    className={`mt-1 h-11 ${controlClass}`}
-                    value={value}
-                    onChange={(event) => setDisplayDrafts((current) => ({ ...current, [teacher.id]: event.target.value }))}
-                  />
-                  {changed && <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">Alteração não salva</p>}
-                  {changed && (
-                    <div className="mt-3 flex gap-2">
-                      <Button className={`h-11 ${controlClass}`} size="sm" variant="outline" disabled={busy} onClick={() => void saveOneDisplayName(teacher.id)}>
-                        {savingKey === teacher.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Salvar
-                      </Button>
-                      <Button className="h-11" size="sm" variant="ghost" disabled={busy} onClick={() => setDisplayDrafts((current) => {
-                        const next = { ...current };
-                        delete next[teacher.id];
-                        return next;
-                      })}>Descartar</Button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {registry.teachers.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">Nenhum professor cadastrado.</p>}
-          </div>
-          <div className="mt-4 hidden max-w-full overflow-x-auto md:block">
-            <table className="w-full text-sm">
-              <thead className="text-left text-muted-foreground">
-                <tr className="border-b">
-                  <th scope="col" className="py-2 pr-3">Nome completo</th>
-                  <th scope="col" className="py-2 pr-3">Nome de exibição</th>
-                  <th scope="col" className="py-2 pr-3">Lotações</th>
-                  <th scope="col" className="py-2">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {registry.teachers.map((teacher) => {
-                  const value = displayDrafts[teacher.id] ?? teacher.displayName;
-                  const changed = value.trim() !== teacher.displayName;
-                  return (
-                    <tr key={teacher.id} className={`border-b align-top last:border-0 ${changed ? "bg-amber-50/50 dark:bg-amber-950/10" : ""}`}>
-                      <td className="py-2 pr-3">{teacher.fullName}</td>
-                      <td className="py-2 pr-3">
-                        <Input className={`h-9 min-w-40 ${controlClass}`} aria-label={`Nome de exibição de ${teacher.fullName}`} value={value} onChange={(event) => setDisplayDrafts((current) => ({ ...current, [teacher.id]: event.target.value }))} />
-                        {changed && <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">Alteração não salva</p>}
-                      </td>
-                      <td className="py-2 pr-3">{teacher.assignmentCount}</td>
-                      <td className="py-2">
-                        {changed && (
-                          <div className="flex gap-1">
-                            <Button size="sm" variant="outline" className={`h-9 ${controlClass}`} disabled={busy} onClick={() => void saveOneDisplayName(teacher.id)}>
-                              {savingKey === teacher.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Salvar
-                            </Button>
-                            <Button size="sm" variant="ghost" className="h-9" disabled={busy} onClick={() => setDisplayDrafts((current) => {
-                              const next = { ...current };
-                              delete next[teacher.id];
-                              return next;
-                            })}>Descartar</Button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-                {registry.teachers.length === 0 && <tr><td colSpan={4} className="py-4 text-center text-muted-foreground">Nenhum professor cadastrado.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-          </div>
-        </TabsContent>
       </Tabs>
 
       {pendingCount > 0 && (
@@ -817,7 +797,7 @@ function RegistryPanel({
             <AlertDialogDescription>
               {removal && (
                 <>
-                  {removal.subject}, turma {removal.className}
+                  {readableText(removal.subject)}, turma {removal.className}
                   {removal.teacherName ? `, professor ${removal.teacherName}` : ""}.
                   {" "}A disciplina ficará sem professor na lotação de {registry.schoolYear}. Nos conselhos abertos, nomes preenchidos manualmente são preservados. Depois da remoção, o aviso permite desfazer.
                 </>
@@ -859,5 +839,201 @@ function RegistryPanel({
         </AlertDialogContent>
       </AlertDialog>
     </section>
+  );
+}
+
+function compareClassNames(a: string, b: string) {
+  return a.localeCompare(b, "pt-BR", { numeric: true });
+}
+
+function TeacherSummary({
+  registry,
+  search,
+  onSearch,
+  openTeachers,
+  onOpenChange,
+  onOpenAssignments,
+}: {
+  registry: Registry;
+  search: string;
+  onSearch: (value: string) => void;
+  openTeachers: Record<string, boolean>;
+  onOpenChange: (value: Record<string, boolean>) => void;
+  onOpenAssignments: (teacherName: string) => void;
+}) {
+  const query = normalizeSearch(search);
+  const summaries = registry.teachers
+    .map((teacher) => {
+      const assignments = registry.assignments.filter((row) => row.teacherId === teacher.id);
+      const classes = new Map<string, { classCode: string; className: string; subjects: string[] }>();
+      const subjects = new Map<string, Set<string>>();
+      for (const row of assignments) {
+        const group = classes.get(row.classCode) ?? { classCode: row.classCode, className: row.className, subjects: [] };
+        if (!group.subjects.includes(row.subject)) group.subjects.push(row.subject);
+        classes.set(row.classCode, group);
+        const subjectClasses = subjects.get(row.subject) ?? new Set<string>();
+        subjectClasses.add(row.className);
+        subjects.set(row.subject, subjectClasses);
+      }
+      return {
+        teacher,
+        assignments,
+        classes: [...classes.values()].sort((a, b) => compareClassNames(a.className, b.className)),
+        subjects: [...subjects.entries()]
+          .map(([subject, classNames]) => ({ subject, classNames: [...classNames].sort(compareClassNames) }))
+          .sort((a, b) => a.subject.localeCompare(b.subject, "pt-BR")),
+      };
+    })
+    .sort((a, b) => a.teacher.displayName.localeCompare(b.teacher.displayName, "pt-BR"));
+
+  const unassigned = summaries.filter((item) => item.assignments.length === 0);
+  const matchesSearch = (item: (typeof summaries)[number]) => {
+    if (!query) return true;
+    const haystack = normalizeSearch([
+      item.teacher.displayName,
+      item.teacher.fullName,
+      ...item.classes.flatMap((group) => [group.className, group.classCode, ...group.subjects]),
+    ].join(" "));
+    return haystack.includes(query);
+  };
+  const visible = summaries.filter((item) => item.assignments.length > 0 && matchesSearch(item));
+  const visibleUnassigned = unassigned.filter(matchesSearch);
+  const assignedTeachers = summaries.length - unassigned.length;
+
+  return (
+    <div className="mt-3 min-w-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-semibold">Professores de {registry.schoolYear}</h2>
+        <p className="text-sm text-muted-foreground">
+          {assignedTeachers} {assignedTeachers === 1 ? "professor com lotação" : "professores com lotação"}
+          {unassigned.length > 0 && ` · ${unassigned.length} sem lotação`}
+        </p>
+      </div>
+
+      <div className="mt-3 min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card">
+        <p className="max-w-[75ch] text-sm text-muted-foreground">
+          Abra um professor para ver as disciplinas de cada turma.
+        </p>
+        <div className="mt-4 max-w-xl">
+          <Label htmlFor="teacher-list-search" className="mb-1 block text-sm">Buscar</Label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              id="teacher-list-search"
+              className={`h-11 pl-9 md:h-9 ${controlClass}`}
+              value={search}
+              placeholder="Professor, turma ou disciplina"
+              onChange={(event) => onSearch(event.target.value)}
+            />
+          </div>
+        </div>
+
+        {registry.teachers.length === 0 ? (
+          <p className="mt-6 text-sm text-muted-foreground">Ainda não há professores cadastrados para {registry.schoolYear}. Use “Importar lotação” para enviar o relatório do SIGEduc ou a planilha modelo.</p>
+        ) : visible.length === 0 ? (
+          <p className="mt-6 text-sm text-muted-foreground">
+            {query ? "Nenhum professor com lotação corresponde à busca." : `Nenhum professor tem lotação em ${registry.schoolYear}.`}
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y overflow-hidden rounded-xl border">
+            {visible.map(({ teacher, assignments, classes: teacherClasses, subjects }) => {
+              const open = Boolean(openTeachers[teacher.id]);
+              const counts = `${teacherClasses.length} ${teacherClasses.length === 1 ? "turma" : "turmas"} · ${assignments.length} ${assignments.length === 1 ? "disciplina" : "disciplinas"}`;
+              return (
+                <li key={teacher.id} className="min-w-0">
+                  <button
+                    type="button"
+                    className="flex min-h-12 w-full items-start justify-between gap-3 px-4 py-2.5 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    aria-expanded={open}
+                    aria-controls={`teacher-summary-${teacher.id}`}
+                    onClick={() => onOpenChange({ ...openTeachers, [teacher.id]: !open })}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline justify-between gap-3">
+                        <span className="font-semibold">{readableName(teacher.displayName)}</span>
+                        {assignments.length > 0 && <span className="hidden shrink-0 text-sm text-muted-foreground sm:block">{counts}</span>}
+                      </span>
+                      {normalizeSearch(teacher.fullName) !== normalizeSearch(teacher.displayName) && (
+                        <span className="block text-xs text-muted-foreground">{readableName(teacher.fullName)}</span>
+                      )}
+                      {assignments.length === 0 ? (
+                        <span className="mt-1 block text-sm text-muted-foreground">Sem lotação em {registry.schoolYear}</span>
+                      ) : (
+                        <>
+                          <span className="mt-0.5 block text-sm text-muted-foreground sm:hidden">{counts}</span>
+                          <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <span className="flex flex-wrap gap-1.5" aria-label={`Turmas de ${teacher.displayName}`}>
+                              {teacherClasses.map((group) => (
+                                <span key={group.classCode} className="rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium" title={group.classCode}>
+                                  {group.className}
+                                </span>
+                              ))}
+                            </span>
+                            <span className="text-sm">
+                              <span className="text-muted-foreground">Disciplinas: </span>
+                              {subjects.map((item) => readableText(item.subject)).join(", ")}
+                            </span>
+                          </span>
+                        </>
+                      )}
+                    </span>
+                    <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-300 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+                  </button>
+
+                  <ExpandablePanel open={open} id={`teacher-summary-${teacher.id}`} className="border-t px-4 py-3">
+                      {teacherClasses.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">Este professor não tem disciplinas na lotação de {registry.schoolYear}.</p>
+                      ) : (
+                        <ul className="divide-y">
+                          {teacherClasses.map((group) => (
+                            <li key={group.classCode} className="flex flex-col gap-1 py-2 text-sm sm:flex-row sm:gap-4">
+                              <span className="shrink-0 font-medium sm:w-20">{group.className}</span>
+                              <span>{group.subjects.map(readableText).join(", ")}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {assignments.length > 0 && (
+                        <Button variant="outline" size="sm" className={`mt-3 h-11 sm:h-9 ${controlClass}`} onClick={() => onOpenAssignments(teacher.displayName)}>
+                          Ver lotação de {teacher.displayName}
+                        </Button>
+                      )}
+                  </ExpandablePanel>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {unassigned.length > 0 && (
+        <details className="group mt-4 min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card" open={query && visibleUnassigned.length > 0 ? true : undefined}>
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 font-semibold [&::-webkit-details-marker]:hidden">
+            <span>Professores sem lotação em {registry.schoolYear} ({unassigned.length})</span>
+            <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" />
+          </summary>
+          <p className="mt-2 max-w-[75ch] text-sm text-muted-foreground">
+            Estes professores continuam cadastrados, mas não têm disciplinas na lotação de {registry.schoolYear}. Se uma nova lotação incluir algum deles, ele volta para a lista principal.
+          </p>
+          {visibleUnassigned.length === 0 ? (
+            <p className="mt-3 text-sm text-muted-foreground">Nenhum professor sem lotação corresponde à busca.</p>
+          ) : (
+            <ul className="mt-3 divide-y">
+              {visibleUnassigned.map(({ teacher }) => (
+                <li key={teacher.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                  <span>
+                    <span className="block font-medium">{readableName(teacher.displayName)}</span>
+                    {normalizeSearch(teacher.fullName) !== normalizeSearch(teacher.displayName) && (
+                      <span className="block text-xs text-muted-foreground">{readableName(teacher.fullName)}</span>
+                    )}
+                  </span>
+                  <Badge variant="outline">Sem lotação em {registry.schoolYear}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      )}
+    </div>
   );
 }

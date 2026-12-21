@@ -1848,6 +1848,10 @@ export type Database = {
         Args: { p_school_year: number }
         Returns: number
       }
+      read_teacher_registry: {
+        Args: { p_school_year: number }
+        Returns: Json
+      }
     }
     Enums: {
       grade_enum: "1ª Série" | "2ª Série" | "3ª Série" | "EJA"
