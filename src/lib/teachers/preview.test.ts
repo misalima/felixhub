@@ -5,6 +5,7 @@ import {
   buildTeacherImportPreview,
   computeCouncilEffects,
   incomingFromSigeduc,
+  teachersLeftWithoutAssignments,
   type CouncilSubjectState,
   type RegistryState,
 } from "./preview";
@@ -131,6 +132,59 @@ describe("prévia da lotação", () => {
     const confirmed = buildConfirmationOperations(preview, { removals: [preview.removals[0].key] }).operations;
     expect(confirmed.removals).toEqual([{ classCode: "EMMAT1A", subjectNormalizedName: "biologia" }]);
     expect(confirmed.subjectUpdates).toEqual([expect.objectContaining({ subjectId: "s2", teacherName: null })]);
+  });
+
+  it("identifica o professor que fica sem lotação quando suas disciplinas passam para outro professor", () => {
+    const registry = state({
+      teachers: [
+        { id: "t1", fullName: "PROFESSOR FICTICIO ALFA", normalizedName: "PROFESSOR FICTICIO ALFA", displayName: "Alfa" },
+        { id: "t2", fullName: "PROFESSOR FICTICIO BETA", normalizedName: "PROFESSOR FICTICIO BETA", displayName: "Beta" },
+      ],
+      assignments: [
+        { id: "a1", classCode: "EMMAT1A", subjectNormalizedName: "artes", subjectDisplayName: "ARTES", teacherId: "t1", source: "sigeduc", componentStatus: "ABERTA" },
+        { id: "a2", classCode: "EMMAT1A", subjectNormalizedName: "biologia", subjectDisplayName: "BIOLOGIA", teacherId: "t2", source: "sigeduc", componentStatus: "ABERTA" },
+      ],
+    });
+    const preview = previewFor(registry, [
+      row("EMMAT1A", "ARTES", "PROFESSOR FICTICIO BETA"),
+      row("EMMAT1A", "BIOLOGIA", "PROFESSOR FICTICIO BETA"),
+    ]);
+    expect(teachersLeftWithoutAssignments(preview, {})).toEqual([
+      expect.objectContaining({ id: "t1", displayName: "Alfa", previousAssignments: 1, dependsOnProposedRemovals: false }),
+    ]);
+  });
+
+  it("indica que o professor só fica sem lotação se a remoção proposta for marcada", () => {
+    const registry = state({
+      teachers: [
+        { id: "t1", fullName: "PROFESSOR FICTICIO ALFA", normalizedName: "PROFESSOR FICTICIO ALFA", displayName: "Alfa" },
+        { id: "t2", fullName: "PROFESSOR FICTICIO BETA", normalizedName: "PROFESSOR FICTICIO BETA", displayName: "Beta" },
+      ],
+      assignments: [
+        { id: "a1", classCode: "EMMAT1A", subjectNormalizedName: "artes", subjectDisplayName: "ARTES", teacherId: "t1", source: "sigeduc", componentStatus: "ABERTA" },
+        { id: "a2", classCode: "EMMAT1A", subjectNormalizedName: "biologia", subjectDisplayName: "BIOLOGIA", teacherId: "t2", source: "sigeduc", componentStatus: "ABERTA" },
+      ],
+    });
+    const preview = previewFor(registry, [row("EMMAT1A", "BIOLOGIA", "PROFESSOR FICTICIO BETA")]);
+    expect(teachersLeftWithoutAssignments(preview, {})).toEqual([
+      expect.objectContaining({ id: "t1", dependsOnProposedRemovals: true }),
+    ]);
+    expect(teachersLeftWithoutAssignments(preview, { removals: [preview.removals[0].key] })).toEqual([
+      expect.objectContaining({ id: "t1", dependsOnProposedRemovals: false }),
+    ]);
+  });
+
+  it("mantém o professor que conserva uma correção manual", () => {
+    const registry = state({
+      teachers: [
+        { id: "t1", fullName: "PROFESSOR FICTICIO ALFA", normalizedName: "PROFESSOR FICTICIO ALFA", displayName: "Alfa" },
+        { id: "t2", fullName: "PROFESSOR FICTICIO BETA", normalizedName: "PROFESSOR FICTICIO BETA", displayName: "Beta" },
+      ],
+      assignments: [{ id: "a1", classCode: "EMMAT1A", subjectNormalizedName: "artes", subjectDisplayName: "ARTES", teacherId: "t1", source: "manual", componentStatus: null }],
+    });
+    const preview = previewFor(registry, [row("EMMAT1A", "ARTES", "PROFESSOR FICTICIO BETA")]);
+    expect(teachersLeftWithoutAssignments(preview, {})).toEqual([]);
+    expect(teachersLeftWithoutAssignments(preview, { overwriteCentralManual: [preview.assignments[0].key] }).map((teacher) => teacher.id)).toEqual(["t1"]);
   });
 
   it("pede escolha quando a mesma disciplina tem professores diferentes", () => {

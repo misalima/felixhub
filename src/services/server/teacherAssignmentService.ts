@@ -1,6 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CouncilDomainError } from "@/lib/class-council/validation";
-import { collectSupabasePages } from "@/lib/class-council/pagination";
 import { normalizeTechnicalText } from "@/lib/class-council/normalize";
 import type { Json } from "@/types/database.types";
 import {
@@ -11,8 +10,7 @@ import {
   subjectKey,
   suggestDisplayNames,
 } from "@/lib/teachers/names";
-import { parseSigeducTeacherReport } from "@/lib/teachers/parseSigeducReport";
-import { buildTeacherTemplate, parseTeacherTemplate, type TemplateSourceRow } from "@/lib/teachers/template";
+import type { TemplateSourceRow } from "@/lib/teachers/template";
 import {
   buildConfirmationOperations,
   buildTeacherImportPreview,
@@ -42,80 +40,63 @@ export function parseSchoolYear(value: unknown): number {
   return year;
 }
 
-export async function loadRegistryState(schoolYear: number): Promise<RegistryState> {
-  const [teachers, assignments, councils, versionResult] = await Promise.all([
-    collectSupabasePages(async (from, to) => {
-      const { data, error } = await supabaseAdmin
-        .from("teachers")
-        .select("id, full_name, normalized_name, display_name")
-        .order("full_name")
-        .range(from, to);
-      assertNoError(error);
-      return data ?? [];
-    }),
-    collectSupabasePages(async (from, to) => {
-      const { data, error } = await supabaseAdmin
-        .from("teacher_assignments")
-        .select("id, class_official_code, subject_normalized_name, subject_display_name, teacher_id, source, component_status")
-        .eq("school_year", schoolYear)
-        .order("class_official_code")
-        .order("subject_normalized_name")
-        .range(from, to);
-      assertNoError(error);
-      return data ?? [];
-    }),
-    supabaseAdmin
-      .from("class_councils")
-      .select("id, school_year, term, council_kind, status, archived_at")
-      .eq("school_year", schoolYear)
-      .is("archived_at", null),
-    supabaseAdmin.rpc("current_teacher_assignment_version", { p_school_year: schoolYear }),
-  ]);
-  assertNoError(councils.error);
-  assertNoError(versionResult.error);
+type RegistrySnapshot = {
+  version: number;
+  teachers: Array<{ id: string; full_name: string; normalized_name: string; display_name: string }>;
+  assignments: Array<{
+    id: string;
+    class_official_code: string;
+    subject_normalized_name: string;
+    subject_display_name: string;
+    teacher_id: string;
+    source: string;
+    component_status: string | null;
+  }>;
+  councils: Array<{ id: string; term: number; council_kind: string; status: string }>;
+  classes: Array<{ id: string; council_id: string; official_code: string; display_name: string }>;
+  subjects: Array<{
+    id: string;
+    council_class_id: string;
+    normalized_name: string;
+    display_name: string;
+    teacher_name: string | null;
+    teacher_source: string | null;
+    teacher_id: string | null;
+  }>;
+  imports: Array<{
+    id: string;
+    source: string;
+    file_format: string;
+    original_file_name: string;
+    status: string;
+    created_at: string;
+    confirmed_at: string | null;
+  }>;
+  council_years: number[];
+  assignment_years: number[];
+};
 
-  const councilRows = councils.data ?? [];
-  const councilById = new Map(councilRows.map((council) => [council.id, council]));
-  const councilIds = councilRows.map((council) => council.id);
+async function readRegistrySnapshot(schoolYear: number): Promise<RegistrySnapshot> {
+  const { data, error } = await supabaseAdmin.rpc("read_teacher_registry", { p_school_year: schoolYear });
+  assertNoError(error);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Não foi possível carregar o cadastro de professores.");
+  return data as unknown as RegistrySnapshot;
+}
 
-  const classes = councilIds.length
-    ? await collectSupabasePages(async (from, to) => {
-        const { data, error } = await supabaseAdmin
-          .from("class_council_classes")
-          .select("id, council_id, official_code, display_name")
-          .in("council_id", councilIds)
-          .order("id")
-          .range(from, to);
-        assertNoError(error);
-        return data ?? [];
-      })
-    : [];
-  const classById = new Map(classes.map((item) => [item.id, item]));
-  const classIds = classes.map((item) => item.id);
-
-  const subjects = classIds.length
-    ? await collectSupabasePages(async (from, to) => {
-        const { data, error } = await supabaseAdmin
-          .from("class_council_subjects")
-          .select("id, council_class_id, normalized_name, display_name, teacher_name, teacher_source, teacher_id")
-          .in("council_class_id", classIds)
-          .order("id")
-          .range(from, to);
-        assertNoError(error);
-        return data ?? [];
-      })
-    : [];
+function registryStateFromSnapshot(schoolYear: number, snapshot: RegistrySnapshot): RegistryState {
+  const councilById = new Map(snapshot.councils.map((council) => [council.id, council]));
+  const classById = new Map(snapshot.classes.map((item) => [item.id, item]));
 
   return {
     schoolYear,
-    version: Number(versionResult.data ?? 1),
-    teachers: teachers.map((teacher) => ({
+    version: Number(snapshot.version ?? 1),
+    teachers: snapshot.teachers.map((teacher) => ({
       id: teacher.id,
       fullName: teacher.full_name,
       normalizedName: teacher.normalized_name,
       displayName: teacher.display_name,
     })),
-    assignments: assignments.map((assignment) => ({
+    assignments: snapshot.assignments.map((assignment) => ({
       id: assignment.id,
       classCode: assignment.class_official_code,
       subjectNormalizedName: assignment.subject_normalized_name,
@@ -124,7 +105,7 @@ export async function loadRegistryState(schoolYear: number): Promise<RegistrySta
       source: assignment.source as "sigeduc" | "template" | "manual",
       componentStatus: assignment.component_status,
     })),
-    subjects: subjects.flatMap((subject) => {
+    subjects: snapshot.subjects.flatMap((subject) => {
       const councilClass = classById.get(subject.council_class_id);
       const council = councilClass ? councilById.get(councilClass.council_id) : undefined;
       if (!councilClass || !council) return [];
@@ -148,10 +129,28 @@ export async function loadRegistryState(schoolYear: number): Promise<RegistrySta
   };
 }
 
+export async function loadRegistryState(schoolYear: number): Promise<RegistryState> {
+  return registryStateFromSnapshot(schoolYear, await readRegistrySnapshot(schoolYear));
+}
+
 function publicPreview(preview: TeacherImportPreview, importId: string) {
   const { state, ...rest } = preview;
-  void state;
-  return { importId, ...rest };
+  return {
+    importId,
+    ...rest,
+    assignmentState: {
+      teachers: state.teachers,
+      assignments: state.assignments.map((assignment) => ({
+        id: assignment.id,
+        classCode: assignment.classCode,
+        subjectNormalizedName: assignment.subjectNormalizedName,
+        subjectDisplayName: assignment.subjectDisplayName,
+        teacherId: assignment.teacherId,
+        source: assignment.source,
+        componentStatus: assignment.componentStatus,
+      })),
+    },
+  };
 }
 
 export type TeacherImportPreviewResponse = ReturnType<typeof publicPreview>;
@@ -170,6 +169,7 @@ export async function createTeacherImportPreview(input: {
 
   let preview: TeacherImportPreview;
   if (source === "sigeduc") {
+    const { parseSigeducTeacherReport } = await import("@/lib/teachers/parseSigeducReport");
     const report = await parseSigeducTeacherReport(buffer, schoolYear);
     preview = buildTeacherImportPreview({
       state,
@@ -184,6 +184,7 @@ export async function createTeacherImportPreview(input: {
     if (buffer[0] !== 0x50 || buffer[1] !== 0x4b || !file.name.toLocaleLowerCase("pt-BR").endsWith(".xlsx")) {
       throw new CouncilDomainError("Envie a planilha modelo no formato .xlsx.", 415, "invalid_extension");
     }
+    const { parseTeacherTemplate } = await import("@/lib/teachers/template");
     const template = await parseTeacherTemplate(buffer, schoolYear);
     preview = buildTeacherImportPreview({
       state,
@@ -282,7 +283,8 @@ export async function discardTeacherImport(importId: string) {
 }
 
 export async function getTeacherRegistry(schoolYear: number) {
-  const state = await loadRegistryState(schoolYear);
+  const snapshot = await readRegistrySnapshot(schoolYear);
+  const state = registryStateFromSnapshot(schoolYear, snapshot);
   const teacherById = new Map(state.teachers.map((teacher) => [teacher.id, teacher]));
 
   const rows = new Map<string, {
@@ -346,21 +348,11 @@ export async function getTeacherRegistry(schoolYear: number) {
     row.manualCouncilTeachers.push({ councilLabel: subject.councilLabel, teacherName: current });
   }
 
-  const { data: imports, error } = await supabaseAdmin
-    .from("teacher_assignment_imports")
-    .select("id, source, file_format, original_file_name, status, created_at, confirmed_at")
-    .eq("school_year", schoolYear)
-    .order("created_at", { ascending: false })
-    .limit(10);
-  assertNoError(error);
-
-  const { data: years } = await supabaseAdmin.from("class_councils").select("school_year");
-  const { data: assignmentYears } = await supabaseAdmin.from("teacher_assignments").select("school_year");
   const availableYears = [...new Set([
     schoolYear,
     new Date().getFullYear(),
-    ...(years ?? []).map((item) => item.school_year),
-    ...(assignmentYears ?? []).map((item) => item.school_year),
+    ...snapshot.council_years,
+    ...snapshot.assignment_years,
   ])].sort((a, b) => b - a);
 
   const completedEffects = completedCouncilDifferences(state);
@@ -374,7 +366,7 @@ export async function getTeacherRegistry(schoolYear: number) {
       assignmentCount: state.assignments.filter((assignment) => assignment.teacherId === teacher.id).length,
     })),
     assignments: [...rows.values()].sort((a, b) => a.classCode.localeCompare(b.classCode) || a.subject.localeCompare(b.subject, "pt-BR")),
-    imports: imports ?? [],
+    imports: snapshot.imports,
     completedCouncils: completedEffects,
     councilTeacherDifferences: councilDifferences(state),
   };
@@ -427,6 +419,7 @@ export async function generateTeacherTemplate(schoolYear: number): Promise<Buffe
       teacher: row.teacherName ?? "",
     }));
   void state;
+  const { buildTeacherTemplate } = await import("@/lib/teachers/template");
   return buildTeacherTemplate(rows, schoolYear);
 }
 

@@ -637,6 +637,59 @@ export type ConfirmationOperations = {
   subjectUpdates: Array<{ subjectId: string; teacherName: string | null; teacherKey: string | null; source: string | null; allowCompleted: boolean }>;
 };
 
+export type UnassignedTeacherPreview = {
+  id: string;
+  fullName: string;
+  displayName: string;
+  previousAssignments: number;
+  /** A situação depende de remoções propostas que ainda não foram marcadas. */
+  dependsOnProposedRemovals: boolean;
+};
+
+/** Professores que tinham lotação no ano e ficam sem nenhuma disciplina depois da importação. */
+export function teachersLeftWithoutAssignments(
+  preview: Pick<TeacherImportPreview, "state" | "assignments" | "removals" | "duplicates" | "unknownClasses" | "teachers" | "source">,
+  choices: ImportChoices,
+): UnassignedTeacherPreview[] {
+  const assignedWith = (selected: ImportChoices) => new Set(
+    resolveFinalAssignments(preview as TeacherImportPreview, selected).assignments
+      .filter((assignment) => !assignment.removed && assignment.teacherKey)
+      .map((assignment) => assignment.teacherKey as string),
+  );
+
+  const current = assignedWith(choices);
+  const withProposedRemovals = assignedWith({
+    ...choices,
+    removals: [...new Set([...(choices.removals ?? []), ...preview.removals.map((removal) => removal.key)])],
+  });
+  const previousCount = new Map<string, number>();
+  for (const assignment of preview.state.assignments) {
+    previousCount.set(assignment.teacherId, (previousCount.get(assignment.teacherId) ?? 0) + 1);
+  }
+
+  return preview.state.teachers
+    .filter((teacher) => (previousCount.get(teacher.id) ?? 0) > 0 && !current.has(teacher.id))
+    .map((teacher) => ({
+      id: teacher.id,
+      fullName: teacher.fullName,
+      displayName: teacher.displayName,
+      previousAssignments: previousCount.get(teacher.id) ?? 0,
+      dependsOnProposedRemovals: false,
+    }))
+    .concat(
+      preview.state.teachers
+        .filter((teacher) => (previousCount.get(teacher.id) ?? 0) > 0 && current.has(teacher.id) && !withProposedRemovals.has(teacher.id))
+        .map((teacher) => ({
+          id: teacher.id,
+          fullName: teacher.fullName,
+          displayName: teacher.displayName,
+          previousAssignments: previousCount.get(teacher.id) ?? 0,
+          dependsOnProposedRemovals: true,
+        })),
+    )
+    .sort((a, b) => a.displayName.localeCompare(b.displayName, "pt-BR"));
+}
+
 export function buildConfirmationOperations(preview: TeacherImportPreview, choices: ImportChoices): { operations: ConfirmationOperations; errors: string[] } {
   const { assignments, teachers, errors } = resolveFinalAssignments(preview, choices);
   const overwriteCouncil = new Set(choices.overwriteCouncilManual ?? []);

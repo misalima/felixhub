@@ -24,9 +24,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { HubHeader } from "@/components/hub/HubHeader";
 import { PageHeader } from "@/components/hub/PageHeader";
 import { councilFetch } from "@/lib/class-council/client";
-import type { TeacherImportPreview } from "@/lib/teachers/preview";
+import { teachersLeftWithoutAssignments, type TeacherImportPreview } from "@/lib/teachers/preview";
 
-type Preview = Omit<TeacherImportPreview, "state"> & { importId: string; status?: string };
+type Preview = Omit<TeacherImportPreview, "state"> & {
+  importId: string;
+  status?: string;
+  assignmentState?: TeacherImportPreview["state"];
+};
 
 const kindLabels: Record<string, string> = {
   new: "Nova",
@@ -263,6 +267,20 @@ function PreviewPanel(props: {
   };
   const councilConflicts = preview.councilEffects.filter((effect) => effect.kind === "manual_conflict" || effect.kind === "clear_manual_conflict");
   const councilAutomatic = preview.councilEffects.filter((effect) => effect.kind !== "manual_conflict" && effect.kind !== "clear_manual_conflict");
+  const unassignedTeachers = preview.assignmentState
+    ? teachersLeftWithoutAssignments(
+        { ...preview, state: { ...preview.assignmentState, subjects: [] } },
+        {
+          displayNames: props.displayNames,
+          overwriteCentralManual: props.overwriteCentralManual,
+          removals: props.removals,
+          duplicateChoices: props.duplicateChoices,
+          includeUnknownClasses: props.includeUnknownClasses,
+        },
+      )
+    : [];
+  const unassignedNow = unassignedTeachers.filter((teacher) => !teacher.dependsOnProposedRemovals);
+  const unassignedIfRemovals = unassignedTeachers.filter((teacher) => teacher.dependsOnProposedRemovals);
 
   return (
     <section className="mt-6 space-y-5">
@@ -408,6 +426,46 @@ function PreviewPanel(props: {
               </label>
             ))}
           </div>
+        </div>
+      )}
+
+      {unassignedTeachers.length > 0 && (
+        <div className="min-w-0 rounded-2xl border bg-white p-5 dark:bg-card">
+          <h3 className="font-semibold">Professores que ficam sem lotação em {preview.schoolYear}</h3>
+          <p className="mt-1 max-w-[75ch] text-sm text-muted-foreground">
+            Depois da confirmação, estes professores saem da lista principal e aparecem em “Professores sem lotação em {preview.schoolYear}”. O cadastro e o nome de exibição são mantidos. Se uma nova lotação incluir o professor, ele volta para a lista principal.
+          </p>
+          {unassignedNow.length > 0 && (
+            <ul className="mt-3 space-y-2">
+              {unassignedNow.map((teacher) => (
+                <li key={teacher.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                  <span>
+                    <span className="font-medium">{teacher.displayName}</span>
+                    <span className="ml-2 text-xs text-muted-foreground">{teacher.fullName}</span>
+                  </span>
+                  <span className="text-muted-foreground">
+                    Fica sem lotação · antes tinha {teacher.previousAssignments} {teacher.previousAssignments === 1 ? "disciplina" : "disciplinas"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {unassignedIfRemovals.length > 0 && (
+            <div className="mt-3">
+              <p className="text-sm text-muted-foreground">Estes professores só ficam sem lotação se você marcar as remoções propostas acima.</p>
+              <ul className="mt-2 space-y-2">
+                {unassignedIfRemovals.map((teacher) => (
+                  <li key={teacher.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed p-3 text-sm">
+                    <span>
+                      <span className="font-medium">{teacher.displayName}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">{teacher.fullName}</span>
+                    </span>
+                    <span className="text-muted-foreground">Depende das remoções · hoje tem {teacher.previousAssignments} {teacher.previousAssignments === 1 ? "disciplina" : "disciplinas"}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 
