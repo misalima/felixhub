@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -515,16 +516,15 @@ function RegistryPanel({
   return (
     <section className="mt-6 min-w-0">
       <datalist id="teacher-registry-names">{teacherNames.map((name) => <option key={name} value={name} />)}</datalist>
-      <div className="min-w-0">
+      <Tabs defaultValue="assignments" className="min-w-0">
         <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-semibold">Lotação de {registry.schoolYear}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {classes.length} {classes.length === 1 ? "turma" : "turmas"} · {registry.assignments.length} {registry.assignments.length === 1 ? "disciplina" : "disciplinas"}
-              {missingCount > 0 && <span className="whitespace-nowrap"> · {missingCount} sem professor</span>}
-              {missingCount === 0 && <span className="whitespace-nowrap"> · todas com professor</span>}
-            </p>
-          </div>
+          <TabsList className="h-auto max-w-full flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto">
+            <TabsTrigger value="assignments" className="min-h-11 px-3 sm:min-h-8">Lotação</TabsTrigger>
+            <TabsTrigger value="display-names" className="min-h-11 px-3 sm:min-h-8">
+              Nomes de exibição ({registry.teachers.length})
+              {changedTeachers.length > 0 && <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">{changedTeachers.length} não salva{changedTeachers.length === 1 ? "" : "s"}</span>}
+            </TabsTrigger>
+          </TabsList>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground" aria-label="Mais opções de professores">
@@ -540,6 +540,16 @@ function RegistryPanel({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+        </div>
+
+        <TabsContent value="assignments" className="min-w-0">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-semibold">Lotação de {registry.schoolYear}</h2>
+          <p className="text-sm text-muted-foreground">
+            {classes.length} {classes.length === 1 ? "turma" : "turmas"} · {registry.assignments.length} {registry.assignments.length === 1 ? "disciplina" : "disciplinas"}
+            {missingCount > 0 && <span className="whitespace-nowrap"> · {missingCount} sem professor</span>}
+            {missingCount === 0 && <span className="whitespace-nowrap"> · todas com professor</span>}
+          </p>
         </div>
 
         <div className="mt-3 min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card">
@@ -684,10 +694,28 @@ function RegistryPanel({
 
         <details className="group mt-4 min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card">
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 font-semibold [&::-webkit-details-marker]:hidden">
-            <span>Nomes de exibição dos professores ({registry.teachers.length})</span>
+            <span>Importações recentes</span>
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" />
           </summary>
-          <p className="mt-2 max-w-[75ch] text-sm text-muted-foreground">O nome de exibição é o nome curto que aparece na lotação e nos conselhos abertos, como “José Wilson”. Altere esse nome aqui para mudar como o professor aparece em todas as turmas em que leciona. Para trocar quem leciona uma disciplina, altere o professor na lotação acima.</p>
+          <div className="mt-3 divide-y">
+            {visibleImports.map((item) => (
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <span>{item.original_file_name} · {sourceLabels[item.source] ?? item.source}</span>
+                <span className="text-muted-foreground">{new Date(item.created_at).toLocaleString("pt-BR")} · {item.status === "confirmed" ? "Confirmada" : "Prévia"}</span>
+              </div>
+            ))}
+            {visibleImports.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma importação registrada para {registry.schoolYear}.</p>}
+            {discardedImports > 0 && (
+              <p className="pt-3 text-xs text-muted-foreground">{discardedImports === 1 ? "1 prévia descartada não aparece nesta lista." : `${discardedImports} prévias descartadas não aparecem nesta lista.`}</p>
+            )}
+          </div>
+        </details>
+        </TabsContent>
+
+        <TabsContent value="display-names" className="min-w-0">
+          <div className="min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card">
+          <h2 className="font-semibold">Nomes de exibição dos professores ({registry.teachers.length})</h2>
+          <p className="mt-2 max-w-[75ch] text-sm text-muted-foreground">O nome de exibição é o nome curto que aparece na lotação e nos conselhos abertos, como “José Wilson”. Altere esse nome aqui para mudar como o professor aparece em todas as turmas em que leciona. Para trocar quem leciona uma disciplina, altere o professor na aba Lotação.</p>
           <div className="mt-4 space-y-3 md:hidden">
             {registry.teachers.map((teacher) => {
               const value = displayDrafts[teacher.id] ?? teacher.displayName;
@@ -765,27 +793,9 @@ function RegistryPanel({
               </tbody>
             </table>
           </div>
-        </details>
-
-        <details className="group mt-4 min-w-0 rounded-2xl border bg-white p-4 sm:p-5 dark:bg-card">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 font-semibold [&::-webkit-details-marker]:hidden">
-            <span>Importações recentes</span>
-            <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="mt-3 divide-y">
-            {visibleImports.map((item) => (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-                <span>{item.original_file_name} · {sourceLabels[item.source] ?? item.source}</span>
-                <span className="text-muted-foreground">{new Date(item.created_at).toLocaleString("pt-BR")} · {item.status === "confirmed" ? "Confirmada" : "Prévia"}</span>
-              </div>
-            ))}
-            {visibleImports.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma importação registrada para {registry.schoolYear}.</p>}
-            {discardedImports > 0 && (
-              <p className="pt-3 text-xs text-muted-foreground">{discardedImports === 1 ? "1 prévia descartada não aparece nesta lista." : `${discardedImports} prévias descartadas não aparecem nesta lista.`}</p>
-            )}
           </div>
-        </details>
-      </div>
+        </TabsContent>
+      </Tabs>
 
       {pendingCount > 0 && (
         <div className="sticky bottom-4 z-30 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background p-3 shadow-lg">
