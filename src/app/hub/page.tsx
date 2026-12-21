@@ -105,6 +105,16 @@ export default function HubHomePage() {
 
             <RoleGate allowed={["admin", "gestor", "coordenador"]}>
               <ModuleCard
+                href="/hub/professores"
+                icon={UsersRound}
+                title="Professores"
+                description="Cadastre a lotação de professores por turma e disciplina a partir do SIGEduc ou da planilha modelo."
+                accent="blue"
+              />
+            </RoleGate>
+
+            <RoleGate allowed={["admin", "gestor", "coordenador"]}>
+              <ModuleCard
                 href="/hub/ocorrencias"
                 icon={TriangleAlert}
                 title="Ocorrências"
