@@ -1,24 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, BarChart3, BookOpenCheck, CalendarDays, CheckCircle2, ChevronDown, ClipboardList, Download, GraduationCap, Loader2, Megaphone, Printer, RefreshCw, RotateCcw, Search, Trash2, Upload } from "lucide-react";
+import { AlertCircle, ArrowLeft, BarChart3, BookOpenCheck, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Download, GraduationCap, Loader2, Megaphone, Printer, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { closingStatusClass } from "@/components/class-council/ClosingStudentPanel";
 import { FlowTargetBar, ItineraryToggleControl } from "@/components/class-council/FinalCouncilWidgets";
-import { closingFlowTargetSummary, closingStatusLabel } from "@/lib/class-council/closingCouncil";
+import { closingFlowTargetSummary } from "@/lib/class-council/closingCouncil";
 import { councilFetch } from "@/lib/class-council/client";
-import { classStatusBadgeClass, classStatusLabel, shortSubjectName } from "@/lib/class-council/presentation";
+import { classStatusBadgeClass, classStatusLabel } from "@/lib/class-council/presentation";
 import { classCouncilQueryKeys } from "@/hooks/useClassCouncils";
 import type { CouncilPageData } from "@/services/server/classCouncilService";
-import type { ClosingCouncilStatus } from "@/types/class-council";
 
 const statusLabels: Record<string, string> = { draft: "Rascunho", preparation: "Preparação", in_progress: "Em andamento", completed: "Concluído", reopened: "Reaberto" };
 
@@ -27,8 +24,6 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
   const queryClient = useQueryClient();
   const { council } = data;
   const summary = data.closingSummary;
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"deliberation" | "all" | ClosingCouncilStatus>("deliberation");
   const [busy, setBusy] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [error, setError] = useState("");
@@ -78,25 +73,13 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
     }
   }
 
-  const students = useMemo(() => {
-    const normalized = search.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
-    return data.studentDetails.filter((student) => {
-      const evaluation = student.closingEvaluation;
-      if (!evaluation) return false;
-      if (statusFilter === "deliberation" && !evaluation.needsDeliberation) return false;
-      if (statusFilter !== "all" && statusFilter !== "deliberation" && evaluation.status !== statusFilter) return false;
-      if (!normalized) return true;
-      return `${student.name} ${student.enrollmentNumber} ${student.className}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").includes(normalized);
-    });
-  }, [data.studentDetails, search, statusFilter]);
-
   const cards = summary ? [
-    { label: "Aprovados", value: summary.approved, status: "approved" as const },
-    { label: "Progressão parcial", value: summary.partialProgression, status: "partial_progression" as const },
-    { label: "Em recuperação", value: summary.conditionalApproval, status: "conditional_approval" as const },
-    { label: "Aguardando decisão", value: summary.pendingDecision, status: "pending_decision" as const },
-    { label: "Não aprovados", value: summary.notApproved, status: "failed_grade" as const },
-    { label: "Para deliberação", value: summary.forDeliberation, status: "deliberation" as const },
+    { label: "Aprovados", value: summary.approved },
+    { label: "Progressão parcial", value: summary.partialProgression },
+    { label: "Em recuperação", value: summary.conditionalApproval },
+    { label: "Aguardando decisão", value: summary.pendingDecision },
+    { label: "Não aprovados", value: summary.notApproved },
+    { label: "Para deliberação", value: summary.forDeliberation },
   ] : [];
 
   const reports = [
@@ -211,85 +194,69 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
         <ItineraryToggleControl checked={Boolean(council.consider_formative_itineraries)} disabled={council.status === "completed"} saving={savingSettings} onChange={(next) => void updateItineraries(next)} />
       </div>
 
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        {cards.map((card) => (
-          <button key={card.label} type="button" onClick={() => setStatusFilter(card.status)} className="rounded-xl border bg-white p-4 text-left shadow-sm transition hover:border-primary/40 dark:bg-card">
-            <p className="text-2xl font-bold tabular-nums">{card.value}</p>
-            <p className="text-sm text-muted-foreground">{card.label}</p>
-          </button>
-        ))}
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
-        <section className="rounded-2xl border bg-white p-5 dark:bg-card">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <h2 className="font-semibold">Turmas</h2>
-            <span className="text-sm text-muted-foreground">{completed}/{data.classes.length} concluídas</span>
-          </div>
-          {data.classes.length === 0 ? (
-            <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">Importe o relatório para criar as turmas.</div>
-          ) : (
-            <div className="space-y-2">
-              {data.classes.map((item) => (
-                <Link key={item.id} href={`/hub/conselhos/${councilId}/turmas/${item.id}`} className="flex items-center justify-between gap-4 rounded-xl border p-3 transition hover:border-primary/50 hover:bg-muted/20">
-                  <div className="min-w-0">
-                    <strong>{item.display_name}</strong>
-                    <span className="ml-2 text-sm text-muted-foreground">{item.official_code}</span>
-                    {item.closingSummary && (
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {item.closingSummary.approved} aprov. · {item.grade_level !== 3 ? `${item.closingSummary.partialProgression} prog. parcial · ` : ""}
-                        {item.closingSummary.conditionalApproval} em recuperação · {item.closingSummary.pendingDecision} aguardando · {item.closingSummary.notApproved} não aprov.
-                      </p>
-                    )}
-                  </div>
-                  <Badge variant="secondary" className={classStatusBadgeClass(item.status)}>{classStatusLabel(item.status)}</Badge>
-                </Link>
-              ))}
+      {cards.length > 0 && (
+        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          {cards.map((card) => (
+            <div key={card.label} className="rounded-xl border bg-white p-4 shadow-sm dark:bg-card">
+              <p className="text-2xl font-bold tabular-nums">{card.value}</p>
+              <p className="text-sm text-muted-foreground">{card.label}</p>
             </div>
-          )}
-        </section>
+          ))}
+        </div>
+      )}
 
-        <section className="rounded-2xl border bg-white p-5 dark:bg-card">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">Estudantes</h2>
-            <span className="text-sm text-muted-foreground">{students.length} exibido(s)</span>
-          </div>
-          <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_220px]">
-            <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar estudante ou turma" className="pl-9" /></div>
-            <select aria-label="Filtrar por situação" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)} className="h-9 rounded-md border bg-background px-3 text-sm">
-              <option value="deliberation">Para deliberação</option>
-              <option value="all">Todos</option>
-              <option value="pending_decision">Aguardando decisão</option>
-              <option value="conditional_approval">Em recuperação</option>
-              <option value="failed_grade">Não aprovado por nota</option>
-              <option value="failed_attendance">Não aprovado por frequência</option>
-              <option value="partial_progression">Progressão parcial</option>
-              <option value="approved">Aprovados</option>
-              <option value="dropout">Desistentes</option>
-              <option value="transferred">Transferidos</option>
-            </select>
-          </div>
-          <div className="max-h-[620px] space-y-2 overflow-y-auto">
-            {students.map((student) => {
-              const evaluation = student.closingEvaluation!;
+      <section>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="font-semibold">Turmas</h2>
+          <span className="text-sm text-muted-foreground">{completed}/{data.classes.length} concluídas</span>
+        </div>
+        {data.classes.length === 0 ? (
+          <div className="rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">Importe o relatório para criar as turmas.</div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {data.classes.map((item) => {
+              const stats = [
+                { label: "Aprovados", value: item.closingSummary?.approved ?? 0 },
+                ...(item.grade_level !== 3 ? [{ label: "Prog. parcial", value: item.closingSummary?.partialProgression ?? 0 }] : []),
+                { label: "Em recuperação", value: item.closingSummary?.conditionalApproval ?? 0 },
+                { label: "Aguardando", value: item.closingSummary?.pendingDecision ?? 0 },
+                { label: "Não aprovados", value: item.closingSummary?.notApproved ?? 0 },
+              ];
               return (
-                <Link key={student.enrollmentId} href={`/hub/conselhos/${councilId}/turmas/${student.classId}`} className="block rounded-xl border p-3 transition hover:bg-muted/30">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div><p className="text-sm font-medium">{student.name}</p><p className="text-xs text-muted-foreground">Matrícula {student.enrollmentNumber} · Turma {student.className}</p></div>
-                    <span className={`rounded px-2 py-0.5 text-xs font-medium ${closingStatusClass(evaluation.status)}`}>{closingStatusLabel(evaluation.status, evaluation.gradeLevel)}</span>
+                <Link
+                  key={item.id}
+                  href={`/hub/conselhos/${councilId}/turmas/${item.id}`}
+                  className="group flex flex-col rounded-2xl border bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/50 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-card"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-semibold">{item.display_name}</p>
+                      <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                        {item.official_code}
+                        {item.studentCount != null ? ` · ${item.studentCount} ${item.studentCount === 1 ? "estudante" : "estudantes"}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Badge variant="secondary" className={classStatusBadgeClass(item.status)}>{classStatusLabel(item.status)}</Badge>
+                      <ChevronRight className="h-4 w-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5" />
+                    </div>
                   </div>
-                  <div className="mt-2 space-y-0.5 text-xs text-muted-foreground">
-                    {evaluation.failedSubjects.length > 0 && <p>Reprovadas: {evaluation.failedSubjects.map((subject) => shortSubjectName(subject.subjectName)).join(", ")}</p>}
-                    {evaluation.pendingExamSubjects.length > 0 && <p>Provas pendentes: {evaluation.pendingExamSubjects.map((subject) => shortSubjectName(subject.subjectName)).join(", ")}</p>}
-                    {evaluation.approvedByDecisionSubjects.length > 0 && <p>Aprovadas pelo conselho: {evaluation.approvedByDecisionSubjects.map((subject) => `${shortSubjectName(subject.subjectName)}${subject.inherited ? " (4º bim.)" : ""}`).join(", ")}</p>}
-                  </div>
+                  {item.closingSummary && (
+                    <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
+                      {stats.map((stat) => (
+                        <div key={stat.label}>
+                          <dt className="text-xs text-muted-foreground">{stat.label}</dt>
+                          <dd className="text-sm font-semibold tabular-nums">{stat.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
                 </Link>
               );
             })}
-            {students.length === 0 && <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">Nenhum estudante neste filtro.</p>}
           </div>
-        </section>
-      </div>
+        )}
+      </section>
 
       {data.imports.length > 0 && (
         <section className="mt-6 rounded-2xl border bg-white p-5 dark:bg-card">
