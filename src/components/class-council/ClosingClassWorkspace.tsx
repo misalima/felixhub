@@ -428,8 +428,8 @@ export function ClosingClassWorkspace({
         </TabsList>
 
         <TabsContent value="students">
-          <div className="grid min-h-[680px] rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card">
-            <aside className="flex flex-col border-b lg:border-b-0 lg:border-r">
+          <div className="grid min-h-[680px] overflow-hidden rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card">
+            <aside className="flex min-h-0 flex-col border-b lg:border-b-0 lg:border-r">
               <div className="grid shrink-0 gap-2 border-b p-3">
                 <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as typeof statusFilter)}>
                   <SelectTrigger aria-label="Filtrar estudantes" className="h-8 text-xs"><SelectValue /></SelectTrigger>
@@ -443,7 +443,7 @@ export function ClosingClassWorkspace({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="max-h-[620px] overflow-y-auto p-2">
+              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-2">
                 {students.map((student) => {
                   const evaluation = evaluations.get(student.enrollmentId)!;
                   const isSelected = selected?.enrollmentId === student.enrollmentId;
@@ -454,7 +454,7 @@ export function ClosingClassWorkspace({
                       onClick={() => chooseStudent(student.enrollmentId)}
                       className={`mb-1 flex w-full items-start justify-between gap-2 rounded-xl p-3 text-left transition ${isSelected ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                     >
-                      <span className="min-w-0">
+                      <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{student.name}</span>
                         <span className={`mt-1 inline-flex rounded px-1.5 py-0.5 text-xs font-medium ${closingStatusClass(evaluation.status, isSelected)}`}>
                           {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
