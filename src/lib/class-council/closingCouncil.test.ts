@@ -100,6 +100,10 @@ describe("conselho final", () => {
     }));
     expect(manual.status).toBe("conditional_approval");
     expect(closingStatusLabel(manual.status, 3)).toBe("Em recuperação");
+    expect(closingStatusLabel("failed_grade", 3)).toBe("Reprovado");
+    expect(closingStatusLabel("failed_attendance", 3)).toBe("Reprovado");
+    expect(closingStatusLabel("failed_grade", 1)).toBe("Reprovado por nota");
+    expect(closingStatusLabel("failed_attendance", 2)).toBe("Reprovado por frequência");
   });
 
   it("mantém a reprovação por frequência abaixo de 75%", () => {
@@ -138,11 +142,14 @@ describe("conselho final", () => {
     const failedGrade = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...failedSubjects(1)] }));
     expect(failedGrade.status).toBe("failed_grade");
     expect(failedGrade.needsDeliberation).toBe(true);
-    expect(evaluateClosingStudent(student({
+    expect(failedGrade.deliberationCase).toBe(true);
+    const discussedFailure = evaluateClosingStudent(student({
       gradeLevel: 3,
       discussed: true,
       results: [...subject("mat", 28), ...failedSubjects(1)],
-    })).needsDeliberation).toBe(false);
+    }));
+    expect(discussedFailure.needsDeliberation).toBe(false);
+    expect(discussedFailure.deliberationCase).toBe(true);
 
     const failedAttendance = evaluateClosingStudent(student({ attendanceRate: 70 }));
     expect(failedAttendance.status).toBe("failed_attendance");
@@ -164,6 +171,27 @@ describe("conselho final", () => {
     })).needsDeliberation).toBe(false);
 
     expect(evaluateClosingStudent(student()).needsDeliberation).toBe(false);
+    expect(evaluateClosingStudent(student()).deliberationCase).toBe(false);
+    expect(evaluateClosingStudent(student({ discussed: true })).deliberationCase).toBe(false);
+
+    const inheritedApproval = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...subject("r0", 16)],
+      manualAdjustmentSubjectIds: ["r0"],
+      inheritedAdjustmentSubjectIds: ["r0"],
+    }));
+    expect(inheritedApproval.status).toBe("approved");
+    expect(inheritedApproval.approvedByDecisionSubjects.some((item) => item.inherited)).toBe(true);
+    expect(inheritedApproval.needsDeliberation).toBe(false);
+    expect(inheritedApproval.deliberationCase).toBe(false);
+
+    const forcedApproved = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      finalResultOverride: "approved",
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+    }));
+    expect(forcedApproved.status).toBe("approved");
+    expect(forcedApproved.needsDeliberation).toBe(false);
 
     const summary = summarizeClosingCouncil([
       failedGrade,

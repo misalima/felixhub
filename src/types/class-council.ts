@@ -295,6 +295,7 @@ export type ClosingStudentEvaluation = {
   gradeLevel: 1 | 2 | 3 | null;
   reasonLabel: string | null;
   needsDeliberation: boolean;
+  deliberationCase: boolean;
   subjects: ClosingSubjectEvaluation[];
   failedSubjects: ClosingSubjectEvaluation[];
   pendingExamSubjects: ClosingSubjectEvaluation[];

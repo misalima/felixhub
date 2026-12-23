@@ -153,15 +153,8 @@ export function evaluateClosingStudent(
     reasonLabel = "Fora do fluxo";
   }
 
-  const failedOutcome = status === "failed_grade" || status === "failed_attendance" || status === "dropout";
-  const needsDeliberation = !input.discussed && status !== "transferred" && (
-    failedOutcome
-    || status !== "approved"
-    || isManualOverride
-    || pendingCount > 0
-    || approvedByDecisionSubjects.length > 0
-    || failedCount > 0
-  );
+  const deliberationCase = status !== "transferred" && status !== "approved";
+  const needsDeliberation = !input.discussed && deliberationCase;
 
   return {
     status,
@@ -170,6 +163,7 @@ export function evaluateClosingStudent(
     gradeLevel: input.gradeLevel,
     reasonLabel,
     needsDeliberation,
+    deliberationCase,
     subjects,
     failedSubjects,
     pendingExamSubjects,
@@ -203,8 +197,8 @@ export function closingStatusLabel(status: ClosingCouncilStatus, gradeLevel?: 1 
   if (status === "partial_progression") return "Aprovado com progressão parcial";
   if (status === "conditional_approval") return "Em recuperação";
   if (status === "pending_decision") return "Aguardando decisão";
-  if (status === "failed_grade") return gradeLevel === 3 ? "Não aprovado" : "Não aprovado por nota";
-  if (status === "failed_attendance") return gradeLevel === 3 ? "Não aprovado" : "Não aprovado por frequência";
+  if (status === "failed_grade") return gradeLevel === 3 ? "Reprovado" : "Reprovado por nota";
+  if (status === "failed_attendance") return gradeLevel === 3 ? "Reprovado" : "Reprovado por frequência";
   if (status === "dropout") return "Desistente";
   return "Transferido(a)";
 }

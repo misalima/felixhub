@@ -215,7 +215,7 @@ export function ClosingStudentPanel({
                   </span>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="auto">{closingStatusLabel(evaluation.automaticStatus, evaluation.gradeLevel)} (automático)</SelectItem>
+                  <SelectItem value="auto">Usar o resultado automático</SelectItem>
                   <SelectItem value="approved">Aprovado</SelectItem>
                   {!isThirdGrade && <SelectItem value="partial_progression">Aprovado com progressão parcial</SelectItem>}
                   <SelectItem value="conditional_approval">Em recuperação</SelectItem>
@@ -231,7 +231,7 @@ export function ClosingStudentPanel({
             <p className={`mt-0.5 px-1 text-sm ${closingOutcomeTitleClass(evaluation.status)} opacity-80`}>
               {[
                 evaluation.reasonLabel,
-                evaluation.isManualOverride ? "decisão do conselho" : "automático",
+                draft.finalResultOverride ? "decisão do conselho" : "automático",
               ].filter(Boolean).join(" · ")}
             </p>
           </div>
