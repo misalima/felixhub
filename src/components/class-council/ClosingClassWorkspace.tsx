@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowLeft, ArrowRight, BarChart3, BookOpen, Check, CheckCircle2, ChevronDown, ClipboardList, GraduationCap, Loader2, Megaphone, Printer, RotateCcw, UserRound, Users } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, BarChart3, BookOpen, Check, CheckCircle2, ChevronDown, ClipboardList, GraduationCap, Loader2, Megaphone, Printer, RotateCcw, UserRound, Users, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,14 +20,18 @@ import { FlowTargetBar, ItineraryToggleControl } from "@/components/class-counci
 import { compareStudentReportOrder } from "@/lib/class-council/calculateAlerts";
 import { councilFetch } from "@/lib/class-council/client";
 import {
+  approveLonePendingSubject,
   closingEvaluationInput,
   closingFlowTargetSummary,
   closingStatusLabel,
   compareClosingStudentPriority,
   evaluateClosingStudent,
+  planLonePendingSubjectApprovals,
   summarizeClosingCouncil,
+  type LonePendingSubjectAction,
+  type LonePendingSubjectPlan,
 } from "@/lib/class-council/closingCouncil";
-import { classStatusBadgeClass, classStatusLabel } from "@/lib/class-council/presentation";
+import { classStatusBadgeClass, classStatusLabel, shortSubjectName } from "@/lib/class-council/presentation";
 import { createStudentAutosave, type StudentDraft } from "@/lib/class-council/studentAutosave";
 import { shouldAutoMarkAsDiscussed } from "@/lib/class-council/studentRecord";
 import type { ClassWorkspaceData, ClosingCouncilStatus, ClosingStudentEvaluation, Student } from "@/types/class-council";
@@ -91,6 +96,9 @@ export function ClosingClassWorkspace({
   const [reopening, setReopening] = useState(false);
   const [actionError, setActionError] = useState("");
   const [startDialogOpen, setStartDialogOpen] = useState(initialData.class.status === "not_started");
+  const [applyingLonePending, setApplyingLonePending] = useState(false);
+  const [lonePendingResultOpen, setLonePendingResultOpen] = useState(false);
+  const [lonePendingResult, setLonePendingResult] = useState<LonePendingSubjectPlan | null>(null);
 
   useEffect(() => { setStartDialogOpen(initialData.class.status === "not_started"); }, [initialData.class.id, initialData.class.status]);
   useEffect(() => { setConsiderItineraries(Boolean(initialData.council.consider_formative_itineraries)); }, [initialData.council.consider_formative_itineraries]);
@@ -124,6 +132,14 @@ export function ClosingClassWorkspace({
   }, [considerItineraries, drafts, gradeLevel, initialData.students]);
 
   const summary = useMemo(() => summarizeClosingCouncil([...evaluations.values()]), [evaluations]);
+  const lonePendingPlan = useMemo(() => planLonePendingSubjectApprovals(
+    initialData.students.map((student) => ({
+      enrollmentId: student.enrollmentId,
+      name: student.name,
+      evaluation: evaluations.get(student.enrollmentId)!,
+    })).filter((item) => item.evaluation),
+  ), [evaluations, initialData.students]);
+  const lonePendingActionCount = lonePendingPlan.approved.length + lonePendingPlan.skippedReprove.length;
 
   const schoolFlowSummary = useMemo(() => {
     const base = initialData.schoolFlowBaseline;
@@ -133,20 +149,37 @@ export function ClosingClassWorkspace({
     }, flowTargetRate);
   }, [flowTargetRate, initialData.schoolFlowBaseline, summary.eligible, summary.flowApproved]);
 
-  const students = useMemo(() => initialData.students
-    .filter((student) => {
+  const listOrderRef = useRef<{ key: string; ids: string[] }>({ key: "", ids: [] });
+  const students = useMemo(() => {
+    const matched = initialData.students.filter((student) => {
       const evaluation = evaluations.get(student.enrollmentId);
       if (!evaluation || statusFilter === "all") return true;
-      if (statusFilter === "deliberation") return evaluation.needsDeliberation;
+      if (statusFilter === "deliberation") return evaluation.deliberationCase;
       return evaluation.status === statusFilter;
-    })
-    .sort(studentOrder === "report"
+    });
+    const compare = studentOrder === "report"
       ? compareStudentReportOrder
-      : (a, b) => compareClosingStudentPriority(
+      : (a: Student, b: Student) => compareClosingStudentPriority(
         { name: a.name, evaluation: evaluations.get(a.enrollmentId)! },
         { name: b.name, evaluation: evaluations.get(b.enrollmentId)! },
-      )),
-  [evaluations, initialData.students, statusFilter, studentOrder]);
+      );
+    const orderKey = `${initialData.class.id}:${statusFilter}:${studentOrder}`;
+    if (listOrderRef.current.key !== orderKey) {
+      const ordered = [...matched].sort(compare);
+      listOrderRef.current = { key: orderKey, ids: ordered.map((student) => student.enrollmentId) };
+      return ordered;
+    }
+    const byId = new Map(matched.map((student) => [student.enrollmentId, student]));
+    const kept = listOrderRef.current.ids.flatMap((id) => {
+      const student = byId.get(id);
+      return student ? [student] : [];
+    });
+    const keptIds = new Set(kept.map((student) => student.enrollmentId));
+    const added = matched.filter((student) => !keptIds.has(student.enrollmentId)).sort(compare);
+    const ordered = [...kept, ...added];
+    listOrderRef.current = { key: orderKey, ids: ordered.map((student) => student.enrollmentId) };
+    return ordered;
+  }, [evaluations, initialData.class.id, initialData.students, statusFilter, studentOrder]);
 
   const selected = students.find((student) => student.enrollmentId === selectedId) ?? students[0];
   const selectedIndex = students.findIndex((student) => student.enrollmentId === selected?.enrollmentId);
@@ -245,6 +278,38 @@ export function ClosingClassWorkspace({
     }
   }
 
+  async function applyLonePendingApprovals() {
+    if (initialData.readOnly || applyingLonePending) return;
+    const plan = lonePendingPlan;
+    if (plan.approved.length === 0 && plan.skippedReprove.length === 0) return;
+    setApplyingLonePending(true);
+    setActionError("");
+    try {
+      if (plan.approved.length > 0) {
+        const next = { ...draftsRef.current };
+        for (const item of plan.approved) {
+          const current = next[item.enrollmentId];
+          if (!current) continue;
+          const patch = approveLonePendingSubject(current, item.subjectId);
+          const draft = { ...current, ...patch, ...(shouldAutoMarkAsDiscussed(patch) ? { discussed: true } : {}) };
+          next[item.enrollmentId] = draft;
+        }
+        draftsRef.current = next;
+        setDrafts(next);
+        const results = await Promise.all(plan.approved.map((item) => saveStudent(item.enrollmentId)));
+        if (results.some((saved) => !saved)) {
+          throw new Error("Não foi possível salvar todas as aprovações. Revise os estudantes com erro e tente novamente.");
+        }
+      }
+      setLonePendingResult(plan);
+      setLonePendingResultOpen(true);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Falha ao aprovar a disciplina única.");
+    } finally {
+      setApplyingLonePending(false);
+    }
+  }
+
   async function completeClass() {
     if (completing) return;
     setCompleting(true);
@@ -294,7 +359,7 @@ export function ClosingClassWorkspace({
     ...(!isThirdGrade ? [{ label: "Progressão parcial", value: summary.partialProgression }] : []),
     { label: "Em recuperação", value: summary.conditionalApproval },
     { label: "Aguardando decisão", value: summary.pendingDecision },
-    { label: "Não aprovados", value: summary.notApproved },
+    { label: "Reprovados", value: summary.notApproved },
     { label: "Para deliberação", value: summary.forDeliberation },
   ];
 
@@ -303,8 +368,8 @@ export function ClosingClassWorkspace({
     { value: "all", label: `Todos (${summary.total})` },
     { value: "pending_decision", label: `Aguardando decisão (${summary.pendingDecision})` },
     { value: "conditional_approval", label: `Em recuperação (${summary.conditionalApproval})` },
-    { value: "failed_grade", label: `Não aprovado por nota (${summary.failedGrade})` },
-    { value: "failed_attendance", label: `Não aprovado por frequência (${summary.failedAttendance})` },
+    { value: "failed_grade", label: `Reprovado por nota (${summary.failedGrade})` },
+    { value: "failed_attendance", label: `Reprovado por frequência (${summary.failedAttendance})` },
     ...(!isThirdGrade ? [{ value: "partial_progression" as const, label: `Progressão parcial (${summary.partialProgression})` }] : []),
     { value: "approved", label: `Aprovados (${summary.approved})` },
   ];
@@ -314,7 +379,7 @@ export function ClosingClassWorkspace({
     { href: `${base}/imprimir`, label: "Relatório de decisões", description: "Decisões do conselho final por estudante", icon: Printer },
     { href: `${base}/recuperacao/imprimir`, label: "Estudantes em recuperação", description: "Quem deve comparecer para prova pendente", icon: ClipboardList },
     { href: `${base}/fluxo/imprimir`, label: "Relatório de fluxo", description: "Aprovação no fluxo do conselho final", icon: BarChart3 },
-    { href: `${base}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Provas pendentes e não aprovados", icon: Megaphone },
+    { href: `${base}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Provas pendentes e reprovados", icon: Megaphone },
     { href: `${base}/divulgacao-professores/imprimir`, label: "Divulgação professores", description: "Pendências por disciplina", icon: GraduationCap },
     { href: `${base}/ajustes/imprimir`, label: "Ajustes de nota", description: "Decisões por disciplina do conselho", icon: ClipboardList },
   ];
@@ -324,8 +389,8 @@ export function ClosingClassWorkspace({
     { label: "Aprovado com progressão parcial", count: summary.partialProgression, color: "bg-amber-500" },
     { label: "Em recuperação", count: summary.conditionalApproval, color: "bg-violet-500" },
     { label: "Aguardando decisão", count: summary.pendingDecision, color: "bg-orange-500" },
-    { label: "Não aprovado por nota", count: summary.failedGrade, color: "bg-rose-500" },
-    { label: "Não aprovado por frequência", count: summary.failedAttendance, color: "bg-rose-700" },
+    { label: "Reprovado por nota", count: summary.failedGrade, color: "bg-rose-500" },
+    { label: "Reprovado por frequência", count: summary.failedAttendance, color: "bg-rose-700" },
     { label: "Desistentes", count: summary.dropout, color: "bg-red-800" },
     { label: "Transferidos", count: summary.transferred, color: "bg-sky-400" },
   ].filter((item) => item.count > 0);
@@ -353,6 +418,39 @@ export function ClosingClassWorkspace({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <Dialog open={lonePendingResultOpen} onOpenChange={setLonePendingResultOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Ajuste de disciplina única</DialogTitle>
+            <DialogDescription>
+              Uma disciplina não reprova sozinha. O conselho marcou Aprovar na disciplina pendente restante e manteve as que já estavam como Reprovar.
+            </DialogDescription>
+          </DialogHeader>
+          {lonePendingResult && (lonePendingResult.approved.length > 0 || lonePendingResult.skippedReprove.length > 0) ? (
+            <div className="grid gap-4">
+              <LonePendingResultList
+                title="Aprovados por este critério"
+                empty="Nenhum estudante teve a disciplina única aprovada."
+                tone="approve"
+                items={lonePendingResult.approved}
+              />
+              <LonePendingResultList
+                title="Mantidos com Reprovar"
+                empty="Nenhuma disciplina única estava marcada como Reprovar."
+                tone="skip"
+                items={lonePendingResult.skippedReprove}
+              />
+            </div>
+          ) : (
+            <p className="rounded-xl border bg-muted/30 p-3 text-sm text-muted-foreground">
+              Nenhum estudante desta turma tem apenas uma disciplina pendente.
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" onClick={() => setLonePendingResultOpen(false)}>Fechar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -381,6 +479,26 @@ export function ClosingClassWorkspace({
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
+          {!initialData.readOnly && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void applyLonePendingApprovals()}
+              disabled={applyingLonePending || hasPendingSaves || lonePendingActionCount === 0}
+              title={lonePendingActionCount === 0
+                ? "Nenhum estudante desta turma tem apenas uma disciplina pendente."
+                : "Aprovar a disciplina única pendente de cada estudante. Não altera disciplinas já marcadas como Reprovar."}
+              className={lonePendingPlan.approved.length > 0 ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-950/70" : ""}
+            >
+              {applyingLonePending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+              Aprovar disciplina única
+              {lonePendingPlan.approved.length > 0 && (
+                <Badge variant="secondary" className="ml-0.5 bg-emerald-600 px-1.5 py-0 text-[11px] text-white tabular-nums">
+                  {lonePendingPlan.approved.length}
+                </Badge>
+              )}
+            </Button>
+          )}
           {!initialData.readOnly && <Button onClick={() => setCompletionDialogOpen(true)} disabled={completing || hasPendingSaves}><CheckCircle2 className="h-4 w-4" />Concluir turma</Button>}
           {initialData.class.status === "completed" && initialData.council.status !== "completed" && <Button variant="outline" onClick={() => void reopenClass()} disabled={reopening}><RotateCcw className="h-4 w-4" />Reabrir turma</Button>}
           {initialData.class.status === "completed" && initialData.nextClass && <Button onClick={() => router.push(`/hub/conselhos/${councilId}/turmas/${initialData.nextClass!.id}`)}><ArrowRight className="h-4 w-4" />Próxima turma</Button>}
@@ -424,7 +542,7 @@ export function ClosingClassWorkspace({
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-rose-500" />
               <strong className="tabular-nums">{summary.notApproved}</strong>
-              <span className="text-muted-foreground">não aprovados</span>
+              <span className="text-muted-foreground">reprovados</span>
             </span>
             <span className="inline-flex items-center gap-4">
               <span className="hidden h-4 w-px bg-foreground/25 sm:block" aria-hidden="true" />
@@ -544,5 +662,40 @@ export function ClosingClassWorkspace({
         </TabsContent>
       </Tabs>
     </main>
+  );
+}
+
+function LonePendingResultList({
+  title,
+  empty,
+  tone,
+  items,
+}: {
+  title: string;
+  empty: string;
+  tone: "approve" | "skip";
+  items: LonePendingSubjectAction[];
+}) {
+  return (
+    <section>
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <p className="text-xs tabular-nums text-muted-foreground">{items.length}</p>
+      </div>
+      {items.length === 0 ? (
+        <p className="rounded-lg border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">{empty}</p>
+      ) : (
+        <ul className={`max-h-52 overflow-y-auto rounded-lg border ${tone === "approve" ? "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/20" : "border-rose-200 bg-rose-50/50 dark:border-rose-900 dark:bg-rose-950/20"}`}>
+          {items.map((item) => (
+            <li key={item.enrollmentId} className="flex items-baseline justify-between gap-3 border-b px-3 py-2 text-sm last:border-b-0">
+              <span className="min-w-0 truncate font-medium">{item.studentName}</span>
+              <span className={`shrink-0 text-xs font-medium ${tone === "approve" ? "text-emerald-800 dark:text-emerald-200" : "text-rose-800 dark:text-rose-200"}`}>
+                {shortSubjectName(item.subjectName)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

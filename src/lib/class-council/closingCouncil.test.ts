@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approveDecidableSubjects, closingStatusLabel, evaluateClosingStudent, summarizeClosingCouncil, type ClosingStudentInput } from "./closingCouncil";
+import { approveDecidableSubjects, approveLonePendingSubject, closingStatusLabel, evaluateClosingStudent, planLonePendingSubjectApprovals, summarizeClosingCouncil, type ClosingStudentInput } from "./closingCouncil";
 import { evaluateFinalStudent } from "./finalCouncil";
 
 function subject(subjectId: string, points: number, missingLast = false) {
@@ -216,6 +216,56 @@ describe("conselho final", () => {
     expect(result.gradeAdjustmentSubjectIds).toEqual(["inherited", "pending", "failed", "exam"]);
     expect(result.allowFinalExamSubjectIds).toEqual([]);
     expect(result.failedSubjectIds).toEqual([]);
+  });
+
+  it("aprova a disciplina única pendente e preserva a marcada como Reprovar", () => {
+    const pending = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+    }));
+    const unmarkedFail = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...failedSubjects(1)],
+    }));
+    const reprove = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...failedSubjects(1)],
+      failedSubjectIds: ["f0"],
+    }));
+    const twoPending = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...recoverySubjects(2)],
+    }));
+    const alreadyApproved = evaluateClosingStudent(student());
+    const dropout = evaluateClosingStudent(student({
+      attendanceSituation: "dropout",
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+    }));
+    const markedPending = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+      manualAllowFinalExamSubjectIds: ["r0"],
+    }));
+
+    const plan = planLonePendingSubjectApprovals([
+      { enrollmentId: "pending", name: "Ana", evaluation: pending },
+      { enrollmentId: "unmarked", name: "Bruno", evaluation: unmarkedFail },
+      { enrollmentId: "reprove", name: "Carla", evaluation: reprove },
+      { enrollmentId: "two", name: "Diego", evaluation: twoPending },
+      { enrollmentId: "ok", name: "Eva", evaluation: alreadyApproved },
+      { enrollmentId: "out", name: "Fábio", evaluation: dropout },
+      { enrollmentId: "exam", name: "Gabi", evaluation: markedPending },
+    ]);
+    expect(plan.approved.map((item) => `${item.studentName}:${item.subjectId}`)).toEqual(["Ana:r0", "Bruno:f0", "Gabi:r0"]);
+    expect(plan.skippedReprove.map((item) => `${item.studentName}:${item.subjectId}`)).toEqual(["Carla:f0"]);
+
+    const applied = approveLonePendingSubject({
+      gradeAdjustmentSubjectIds: [],
+      allowFinalExamSubjectIds: ["r0"],
+      failedSubjectIds: [],
+    }, "r0");
+    expect(applied.gradeAdjustmentSubjectIds).toEqual(["r0"]);
+    expect(applied.allowFinalExamSubjectIds).toEqual([]);
   });
 
   it("não aplica aprovação condicionada no cálculo do 4º bimestre", () => {
