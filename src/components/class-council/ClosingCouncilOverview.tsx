@@ -78,7 +78,7 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
     { label: "Progressão parcial", value: summary.partialProgression },
     { label: "Em recuperação", value: summary.conditionalApproval },
     { label: "Aguardando decisão", value: summary.pendingDecision },
-    { label: "Não aprovados", value: summary.notApproved },
+    { label: "Reprovados", value: summary.notApproved },
     { label: "Para deliberação", value: summary.forDeliberation },
   ] : [];
 
@@ -86,7 +86,7 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
     { href: `/hub/conselhos/${councilId}/imprimir`, label: "Relatório de decisões", description: "Decisões por turma e estudante", icon: Printer },
     { href: `/hub/conselhos/${councilId}/recuperacao/imprimir`, label: "Estudantes em recuperação", description: "Quem deve comparecer para prova pendente", icon: ClipboardList },
     { href: `/hub/conselhos/${councilId}/fluxo/imprimir`, label: "Relatório de fluxo", description: "Fluxo por turma do conselho final", icon: BarChart3 },
-    { href: `/hub/conselhos/${councilId}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Provas pendentes e não aprovados", icon: Megaphone },
+    { href: `/hub/conselhos/${councilId}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Provas pendentes e reprovados", icon: Megaphone },
     { href: `/hub/conselhos/${councilId}/divulgacao-professores/imprimir`, label: "Divulgação professores", description: "Pendências por turma e disciplina", icon: GraduationCap },
     { href: `/hub/conselhos/${councilId}/ajustes/imprimir`, label: "Relatório de ajustes", description: "Decisões por disciplina do conselho", icon: ClipboardList },
   ];
@@ -178,7 +178,7 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
             <div>
               <h2 className="text-sm font-semibold">Critérios do conselho final</h2>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                Na 1ª e na 2ª séries, o estudante fica retido com cinco ou mais disciplinas reprovadas; com até quatro, é aprovado com progressão parcial. Na 3ª série, precisa ser aprovado em todas as disciplinas. Frequência abaixo de 75% resulta em não aprovação. Disciplinas em recuperação aparecem como prova pendente, e o conselho decide se aprova, reprova ou mantém a prova. A situação “Em recuperação” é marcada manualmente para quem será aprovado com a condição de comparecer à prova pendente.
+                Na 1ª e na 2ª séries, o estudante fica retido com cinco ou mais disciplinas reprovadas; com até quatro, é aprovado com progressão parcial. Na 3ª série, precisa ser aprovado em todas as disciplinas. Frequência abaixo de 75% resulta em reprovação. Disciplinas em recuperação aparecem como prova pendente, e o conselho decide se aprova, reprova ou mantém a prova. A situação “Em recuperação” é marcada manualmente para quem será aprovado com a condição de comparecer à prova pendente.
               </p>
             </div>
           </div>
@@ -220,7 +220,7 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
                 ...(item.grade_level !== 3 ? [{ label: "Prog. parcial", value: item.closingSummary?.partialProgression ?? 0 }] : []),
                 { label: "Em recuperação", value: item.closingSummary?.conditionalApproval ?? 0 },
                 { label: "Aguardando", value: item.closingSummary?.pendingDecision ?? 0 },
-                { label: "Não aprovados", value: item.closingSummary?.notApproved ?? 0 },
+                { label: "Reprovados", value: item.closingSummary?.notApproved ?? 0 },
               ];
               return (
                 <Link
