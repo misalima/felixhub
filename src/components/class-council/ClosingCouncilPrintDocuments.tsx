@@ -412,7 +412,7 @@ export function ClosingCouncilPrintDocument({ data, report, className, adjustmen
             </tbody>
           </table>
           <p className="mt-2 text-[10px] text-slate-600">
-            Entram como aprovados no fluxo os estudantes aprovados e, na 1ª e 2ª séries, os aprovados com progressão parcial. Estudantes em recuperação ou aguardando decisão ainda não contam como aprovados. Transferidos ficam fora da base.
+            Entram como aprovados no fluxo os estudantes aprovados, os aprovados com progressão parcial, quem aguarda decisão e quem está em recuperação. Só reprovação ou desistência ficam fora da aprovação. Transferidos ficam fora da base.
           </p>
           <section className="mt-5">
             <h2 className="border-b border-slate-300 pb-1 font-bold">Estudantes fora da aprovação no fluxo</h2>

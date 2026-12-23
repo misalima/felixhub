@@ -167,6 +167,53 @@ describe("conselho final", () => {
     expect(summary.forDeliberation).toBe(2);
   });
 
+  it("conta no fluxo quem ainda não está reprovado e reduz a taxa só com reprovação definida", () => {
+    const pending = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...recoverySubjects(1)] }));
+    const recovery = evaluateClosingStudent(student({ gradeLevel: 3, finalResultOverride: "conditional_approval", results: [...subject("mat", 28), ...recoverySubjects(1)] }));
+    const partial = evaluateClosingStudent(student({ results: [...subject("mat", 28), ...failedSubjects(2)] }));
+    const failedGrade = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...failedSubjects(1)] }));
+    const failedAttendance = evaluateClosingStudent(student({ attendanceRate: 70 }));
+    const dropout = evaluateClosingStudent(student({ attendanceSituation: "dropout" }));
+    const transferred = evaluateClosingStudent(student({ attendanceSituation: "transferred" }));
+
+    expect(pending.status).toBe("pending_decision");
+    expect(pending.countsAsFlowApproved).toBe(true);
+    expect(recovery.status).toBe("conditional_approval");
+    expect(recovery.countsAsFlowApproved).toBe(true);
+    expect(partial.status).toBe("partial_progression");
+    expect(partial.countsAsFlowApproved).toBe(true);
+    expect(failedGrade.countsAsFlowApproved).toBe(false);
+    expect(failedAttendance.countsAsFlowApproved).toBe(false);
+    expect(dropout.countsAsFlowApproved).toBe(false);
+    expect(transferred.countsAsFlowApproved).toBe(false);
+    expect(transferred.countsInFlowDenominator).toBe(false);
+
+    const approvedPending = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+      manualAdjustmentSubjectIds: ["r0"],
+    }));
+    const failedPending = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+      failedSubjectIds: ["r0"],
+    }));
+    expect(approvedPending.status).toBe("approved");
+    expect(approvedPending.countsAsFlowApproved).toBe(true);
+    expect(failedPending.status).toBe("failed_grade");
+    expect(failedPending.countsAsFlowApproved).toBe(false);
+
+    const before = summarizeClosingCouncil([pending, evaluateClosingStudent(student())]);
+    const afterApproval = summarizeClosingCouncil([approvedPending, evaluateClosingStudent(student())]);
+    const afterFailure = summarizeClosingCouncil([failedPending, evaluateClosingStudent(student())]);
+    expect(before.flowApproved).toBe(2);
+    expect(before.flowRate).toBe(100);
+    expect(afterApproval.flowApproved).toBe(2);
+    expect(afterApproval.flowRate).toBe(100);
+    expect(afterFailure.flowApproved).toBe(1);
+    expect(afterFailure.flowRate).toBe(50);
+  });
+
   it("inclui reprovados na deliberação até serem marcados como discutidos", () => {
     const failedGrade = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...failedSubjects(1)] }));
     expect(failedGrade.status).toBe("failed_grade");
