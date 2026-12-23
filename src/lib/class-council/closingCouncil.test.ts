@@ -131,6 +131,46 @@ describe("conselho final", () => {
     expect(summary.approved).toBe(1);
     expect(summary.conditionalApproval).toBe(1);
     expect(summary.notApproved).toBe(1);
+    expect(summary.forDeliberation).toBe(2);
+  });
+
+  it("inclui reprovados na deliberação até serem marcados como discutidos", () => {
+    const failedGrade = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...failedSubjects(1)] }));
+    expect(failedGrade.status).toBe("failed_grade");
+    expect(failedGrade.needsDeliberation).toBe(true);
+    expect(evaluateClosingStudent(student({
+      gradeLevel: 3,
+      discussed: true,
+      results: [...subject("mat", 28), ...failedSubjects(1)],
+    })).needsDeliberation).toBe(false);
+
+    const failedAttendance = evaluateClosingStudent(student({ attendanceRate: 70 }));
+    expect(failedAttendance.status).toBe("failed_attendance");
+    expect(failedAttendance.needsDeliberation).toBe(true);
+    expect(evaluateClosingStudent(student({ attendanceRate: 70, discussed: true })).needsDeliberation).toBe(false);
+
+    const dropout = evaluateClosingStudent(student({ attendanceSituation: "dropout" }));
+    expect(dropout.status).toBe("dropout");
+    expect(dropout.needsDeliberation).toBe(true);
+    expect(evaluateClosingStudent(student({ attendanceSituation: "dropout", discussed: true })).needsDeliberation).toBe(false);
+
+    const pending = evaluateClosingStudent(student({ gradeLevel: 3, results: [...subject("mat", 28), ...recoverySubjects(1)] }));
+    expect(pending.status).toBe("pending_decision");
+    expect(pending.needsDeliberation).toBe(true);
+    expect(evaluateClosingStudent(student({
+      gradeLevel: 3,
+      discussed: true,
+      results: [...subject("mat", 28), ...recoverySubjects(1)],
+    })).needsDeliberation).toBe(false);
+
+    expect(evaluateClosingStudent(student()).needsDeliberation).toBe(false);
+
+    const summary = summarizeClosingCouncil([
+      failedGrade,
+      evaluateClosingStudent(student({ gradeLevel: 3, discussed: true, results: [...subject("mat", 28), ...failedSubjects(1)] })),
+    ]);
+    expect(summary.notApproved).toBe(2);
+    expect(summary.forDeliberation).toBe(1);
   });
 
   it("marca como aprovadas as disciplinas que aceitam decisão do conselho", () => {

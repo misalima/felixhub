@@ -79,6 +79,21 @@ async function listCouncilEnrollments(classIds: string[]): Promise<CouncilEnroll
   });
 }
 
+async function listEnrollmentDiscussedByClass(classIds: string[]): Promise<Map<string, boolean>> {
+  if (!classIds.length) return new Map();
+  const rows = await collectSupabasePages(async (from, to) => {
+    const { data, error } = await supabaseAdmin
+      .from("class_council_enrollments")
+      .select("id, discussed")
+      .in("council_class_id", classIds)
+      .order("id")
+      .range(from, to);
+    assertNoError(error);
+    return data ?? [];
+  });
+  return new Map(rows.map((row) => [row.id, Boolean(row.discussed)]));
+}
+
 async function listCouncilGradeAdjustments(enrollmentIds: string[]) {
   if (!enrollmentIds.length) return [];
   const batchSize = 60;
@@ -447,11 +462,13 @@ export async function getCouncilOverview(councilId: string, { includeReportData 
     };
   }
 
-  const [{ activeEnrollments, snapshotRows, resultRows, subjects: subjectRows, behaviorRows, adjustmentRows }, interventionResponse, participantResponse, occurrenceSummaries] = await Promise.all([
+  const closingCouncil = isClosingCouncil(council);
+  const [{ activeEnrollments, snapshotRows, resultRows, subjects: subjectRows, behaviorRows, adjustmentRows }, interventionResponse, participantResponse, occurrenceSummaries, discussedByEnrollment] = await Promise.all([
     loadOverviewAcademics(councilId, classIds, council.current_import_id, council.term, includeReportData),
     supabaseAdmin.from("class_council_interventions").select("id, status, description, responsible_name, due_date, origin_class_id, origin_enrollment_id, target_type").eq("origin_council_id", councilId).in("status", ["pending", "in_progress"]),
     includeReportData ? supabaseAdmin.from("class_council_participants").select("council_class_id, name, role_or_subject, position").in("council_class_id", classIds).order("position") : { data: [], error: null },
     listStudentOccurrenceSummaries(undefined, council.school_year),
+    closingCouncil ? listEnrollmentDiscussedByClass(classIds) : Promise.resolve(new Map<string, boolean>()),
   ]);
   for (const response of [interventionResponse, participantResponse]) assertNoError(response.error);
 
@@ -460,7 +477,6 @@ export async function getCouncilOverview(councilId: string, { includeReportData 
     attendance_rate: item.attendance_rate === null ? null : Number(item.attendance_rate),
   }]));
   const { approveByEnrollment: adjustmentsByEnrollment, allowFinalByEnrollment, failedByEnrollment, inheritedByEnrollment } = groupGradeAdjustments(adjustmentRows);
-  const closingCouncil = isClosingCouncil(council);
   const classClosingEvaluations = new Map<string, ClosingStudentEvaluation[]>();
   const allClosingEvaluations: ClosingStudentEvaluation[] = [];
   const behaviorsByEnrollment = new Map<string, typeof behaviorRows>();
@@ -613,6 +629,7 @@ export async function getCouncilOverview(councilId: string, { includeReportData 
           manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
           failedSubjectIds: failedByEnrollment.get(enrollment.id) ?? [],
           inheritedAdjustmentSubjectIds: inheritedByEnrollment.get(enrollment.id) ?? [],
+          discussed: discussedByEnrollment.get(enrollment.id) ?? false,
           results: alertResults,
         }, {
           considerFormativeItineraries: council.consider_formative_itineraries,

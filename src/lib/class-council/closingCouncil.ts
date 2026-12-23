@@ -14,6 +14,7 @@ import type {
 export type ClosingStudentInput = FinalStudentInput & {
   failedSubjectIds?: readonly string[];
   inheritedAdjustmentSubjectIds?: readonly string[];
+  discussed?: boolean;
 };
 
 const CLOSING_OVERRIDES: ReadonlySet<string> = new Set([
@@ -152,8 +153,10 @@ export function evaluateClosingStudent(
     reasonLabel = "Fora do fluxo";
   }
 
-  const needsDeliberation = status !== "transferred" && (
-    status !== "approved"
+  const failedOutcome = status === "failed_grade" || status === "failed_attendance" || status === "dropout";
+  const needsDeliberation = !input.discussed && status !== "transferred" && (
+    failedOutcome
+    || status !== "approved"
     || isManualOverride
     || pendingCount > 0
     || approvedByDecisionSubjects.length > 0
@@ -284,6 +287,7 @@ export function closingEvaluationInput(
     allowFinalExamSubjectIds?: string[];
     failedSubjectIds?: string[];
     inheritedAdjustmentSubjectIds?: string[];
+    discussed?: boolean;
     results: Array<{ subject_id: string; subjectName: string; term: number; grade: number | null; grade_marker: string | null }>;
   },
   gradeLevel: 1 | 2 | 3 | null,
@@ -298,6 +302,7 @@ export function closingEvaluationInput(
     manualAllowFinalExamSubjectIds: student.allowFinalExamSubjectIds ?? [],
     failedSubjectIds: student.failedSubjectIds ?? [],
     inheritedAdjustmentSubjectIds: student.inheritedAdjustmentSubjectIds ?? [],
+    discussed: student.discussed,
     results: student.results.map((item) => ({
       subjectId: item.subject_id,
       subjectName: item.subjectName,

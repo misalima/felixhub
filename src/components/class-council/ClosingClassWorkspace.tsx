@@ -117,6 +117,7 @@ export function ClosingClassWorkspace({
         gradeAdjustmentSubjectIds: draft?.gradeAdjustmentSubjectIds ?? student.gradeAdjustmentSubjectIds,
         allowFinalExamSubjectIds: draft?.allowFinalExamSubjectIds ?? student.allowFinalExamSubjectIds,
         failedSubjectIds: draft?.failedSubjectIds ?? student.failedSubjectIds,
+        discussed: draft?.discussed ?? student.discussed,
       }, gradeLevel), { considerFormativeItineraries: considerItineraries }));
     }
     return map;
@@ -386,29 +387,7 @@ export function ClosingClassWorkspace({
         </div>
       </div>
 
-      <div className="mb-4 flex justify-end">
-        <div className="w-full max-w-md">
-          <FlowTargetBar
-            summary={schoolFlowSummary}
-            label="Fluxo da escola"
-            editable={initialData.council.status !== "completed"}
-            saving={savingSettings}
-            onSaveTarget={updateFlowTarget}
-            compact
-          />
-        </div>
-      </div>
-
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        {summaryItems.map((item) => (
-          <div key={item.label} className="rounded-xl border bg-white p-3 shadow-sm dark:bg-card">
-            <p className="text-2xl font-bold tabular-nums">{item.value}</p>
-            <p className="text-xs text-muted-foreground">{item.label}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-2.5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-2.5">
         <p className="text-xs text-muted-foreground">
           {considerItineraries
             ? "Itinerários formativos estão contando normalmente nas decisões do conselho final."
@@ -416,6 +395,57 @@ export function ClosingClassWorkspace({
         </p>
         <ItineraryToggleControl checked={considerItineraries} disabled={initialData.council.status === "completed"} saving={savingSettings} onChange={(next) => void updateItineraries(next)} />
       </div>
+
+      <section className="mb-4 rounded-2xl border bg-white px-4 py-3 shadow-sm dark:bg-card">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <strong className="tabular-nums">{summary.approved}</strong>
+              <span className="text-muted-foreground">aprovados</span>
+            </span>
+            {!isThirdGrade && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-amber-500" />
+                <strong className="tabular-nums">{summary.partialProgression}</strong>
+                <span className="text-muted-foreground">em progressão parcial</span>
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-violet-500" />
+              <strong className="tabular-nums">{summary.conditionalApproval}</strong>
+              <span className="text-muted-foreground">em recuperação</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-orange-500" />
+              <strong className="tabular-nums">{summary.pendingDecision}</strong>
+              <span className="text-muted-foreground">aguardando decisão</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-rose-500" />
+              <strong className="tabular-nums">{summary.notApproved}</strong>
+              <span className="text-muted-foreground">não aprovados</span>
+            </span>
+            <span className="inline-flex items-center gap-4">
+              <span className="hidden h-4 w-px bg-foreground/25 sm:block" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5">
+                <strong className="tabular-nums">{summary.forDeliberation}</strong>
+                <span className="text-muted-foreground">para deliberação</span>
+              </span>
+            </span>
+          </div>
+          <div className="w-full shrink-0 lg:w-[22rem]">
+            <FlowTargetBar
+              summary={schoolFlowSummary}
+              label="Fluxo da escola"
+              editable={initialData.council.status !== "completed"}
+              saving={savingSettings}
+              onSaveTarget={updateFlowTarget}
+              compact
+            />
+          </div>
+        </div>
+      </section>
 
       {actionError && <div className="mb-4 flex items-center gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4" />{actionError}</div>}
       {initialData.readOnly && <div className="mb-4 flex items-center gap-2 rounded-xl border bg-muted/60 p-3 text-sm"><CheckCircle2 className="h-4 w-4" /><span><strong>Reunião concluída.</strong> As decisões do conselho final estão protegidas.</span></div>}
