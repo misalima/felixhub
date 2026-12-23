@@ -159,7 +159,7 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
             <div>
               <h2 className="text-sm font-semibold">Fluxo projetado</h2>
               <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                Acompanhamento em tempo real das decisões do conselho final.
+                Acompanhamento em tempo real das decisões do conselho final. Quem ainda não está reprovado conta como aprovado no fluxo; só reprovação ou desistência reduzem a taxa.
                 {summary.pendingDecision > 0 ? ` ${summary.pendingDecision} ${summary.pendingDecision === 1 ? "estudante aguarda" : "estudantes aguardam"} decisão.` : ""}
                 {summary.conditionalApproval > 0 ? ` ${summary.conditionalApproval} ${summary.conditionalApproval === 1 ? "estudante está" : "estudantes estão"} em recuperação.` : ""}
               </p>

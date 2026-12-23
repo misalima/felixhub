@@ -168,7 +168,7 @@ export function evaluateClosingStudent(
     failedSubjects,
     pendingExamSubjects,
     approvedByDecisionSubjects,
-    countsAsFlowApproved: status === "approved" || (!isThirdGrade && status === "partial_progression"),
+    countsAsFlowApproved: status === "approved" || status === "partial_progression" || status === "pending_decision" || status === "conditional_approval",
     countsInFlowDenominator: status !== "transferred",
   };
 }
