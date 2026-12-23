@@ -98,6 +98,7 @@ export function ClosingClassWorkspace({
   const [applyingLonePending, setApplyingLonePending] = useState(false);
   const [lonePendingConfirmOpen, setLonePendingConfirmOpen] = useState(false);
   const [lonePendingSelectedIds, setLonePendingSelectedIds] = useState<Set<string>>(() => new Set());
+  const lonePendingSelectedIdsRef = useRef(lonePendingSelectedIds);
 
   useEffect(() => { setStartDialogOpen(initialData.class.status === "not_started"); }, [initialData.class.id, initialData.class.status]);
   useEffect(() => { setConsiderItineraries(Boolean(initialData.council.consider_formative_itineraries)); }, [initialData.council.consider_formative_itineraries]);
@@ -139,6 +140,9 @@ export function ClosingClassWorkspace({
     })).filter((item) => item.evaluation),
   ), [evaluations, initialData.students]);
   const lonePendingActionCount = lonePendingPlan.approved.length + lonePendingPlan.skippedReprove.length;
+  const lonePendingPlanRef = useRef(lonePendingPlan);
+  lonePendingPlanRef.current = lonePendingPlan;
+  lonePendingSelectedIdsRef.current = lonePendingSelectedIds;
 
   const schoolFlowSummary = useMemo(() => {
     const base = initialData.schoolFlowBaseline;
@@ -296,30 +300,54 @@ export function ClosingClassWorkspace({
 
   async function applyLonePendingApprovals() {
     if (initialData.readOnly || applyingLonePending) return;
-    const selected = lonePendingPlan.approved.filter((item) => lonePendingSelectedIds.has(item.enrollmentId));
+    const selected = lonePendingPlanRef.current.approved.filter((item) => lonePendingSelectedIdsRef.current.has(item.enrollmentId));
     if (selected.length === 0) return;
     setApplyingLonePending(true);
     setActionError("");
     try {
+      const pendingSaves = await Promise.all(Object.keys(draftsRef.current).map(saveStudent));
+      if (pendingSaves.some((saved) => !saved)) {
+        throw new Error("Não foi possível salvar as alterações pendentes antes de aplicar a aprovação.");
+      }
       const next = { ...draftsRef.current };
+      const changedIds: string[] = [];
       for (const item of selected) {
         const current = next[item.enrollmentId];
         if (!current) continue;
         const patch = approveLonePendingSubject(current, item.subjectId);
         const draft = { ...current, ...patch, ...(shouldAutoMarkAsDiscussed(patch) ? { discussed: true } : {}) };
         next[item.enrollmentId] = draft;
+        changedIds.push(item.enrollmentId);
+      }
+      if (changedIds.length === 0) {
+        throw new Error("Não foi possível localizar os estudantes selecionados nesta turma.");
       }
       draftsRef.current = next;
       setDrafts(next);
-      const results = await Promise.all(selected.map((item) => saveStudent(item.enrollmentId)));
+      patchWorkspace?.((current) => ({
+        ...current,
+        students: current.students.map((student) => {
+          const draft = next[student.enrollmentId];
+          if (!draft || !changedIds.includes(student.enrollmentId)) return student;
+          return {
+            ...student,
+            discussed: draft.discussed,
+            gradeAdjustmentSubjectIds: [...draft.gradeAdjustmentSubjectIds],
+            allowFinalExamSubjectIds: [...draft.allowFinalExamSubjectIds],
+            failedSubjectIds: [...draft.failedSubjectIds],
+          };
+        }),
+      }));
+      const results = await Promise.all(changedIds.map((id) => saveStudent(id)));
       if (results.some((saved) => !saved)) {
         throw new Error("Não foi possível salvar todas as aprovações. Revise os estudantes com erro e tente novamente.");
       }
+      await reload();
       setLonePendingConfirmOpen(false);
       toast.success(
-        selected.length === 1
+        changedIds.length === 1
           ? `1 estudante teve a disciplina única marcada como Aprovar.`
-          : `${selected.length} estudantes tiveram a disciplina única marcada como Aprovar.`,
+          : `${changedIds.length} estudantes tiveram a disciplina única marcada como Aprovar.`,
       );
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Falha ao aprovar a disciplina única.");
