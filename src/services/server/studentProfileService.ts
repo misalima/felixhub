@@ -233,6 +233,7 @@ export async function getStudentProfiles(studentIds: string[], recordSections?: 
             manualAllowFinalExamSubjectIds: allowFinalByEnrollment.get(enrollment.id) ?? [],
             failedSubjectIds: failedByEnrollment.get(enrollment.id) ?? [],
             inheritedAdjustmentSubjectIds: inheritedByEnrollment.get(enrollment.id) ?? [],
+            discussed: enrollment.discussed,
             results: results.map((item) => ({ term: item.term, grade: item.grade, gradeMarker: item.gradeMarker, subjectId: item.subjectId, subjectName: item.subjectName })),
           }, {
             considerFormativeItineraries: council.consider_formative_itineraries,

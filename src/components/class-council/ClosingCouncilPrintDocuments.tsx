@@ -100,7 +100,7 @@ function SummaryRow({ summary }: { summary: ClosingCouncilSummary }) {
     ["Progressão parcial", summary.partialProgression],
     ["Em recuperação", summary.conditionalApproval],
     ["Aguardando decisão", summary.pendingDecision],
-    ["Não aprovados", summary.notApproved],
+    ["Reprovados", summary.notApproved],
     ["Fluxo", summary.flowRate === null ? "—" : `${summary.flowRate.toLocaleString("pt-BR")}%`],
   ] as const;
   return (
@@ -390,7 +390,7 @@ export function ClosingCouncilPrintDocument({ data, report, className, adjustmen
                 <th className="px-1.5 py-1 text-right">Aprovados no fluxo</th>
                 <th className="px-1.5 py-1 text-right">Em recuperação</th>
                 <th className="px-1.5 py-1 text-right">Aguardando decisão</th>
-                <th className="px-1.5 py-1 text-right">Não aprovados</th>
+                <th className="px-1.5 py-1 text-right">Reprovados</th>
                 <th className="px-1.5 py-1 text-right">Fluxo</th>
               </tr>
             </thead>
@@ -427,7 +427,7 @@ export function ClosingCouncilPrintDocument({ data, report, className, adjustmen
         <>
           <p className="mb-3 text-xs text-slate-700">
             {report === "disclosure"
-              ? "Estudantes com provas pendentes ou não aprovados no conselho final."
+              ? "Estudantes com provas pendentes ou reprovados no conselho final."
               : "Pendências do conselho final organizadas por turma e disciplina."}
           </p>
           {report === "disclosure" && groupByClass(data, data.students.filter((student) =>

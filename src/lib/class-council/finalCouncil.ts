@@ -194,14 +194,13 @@ export function evaluateFinalStudent(
 
       const ignoredItineraryNoResult = !considerFormativeItineraries && isItinerary && rawStatus === "no_result";
       const optimisticApproval = rawStatus === "no_result" && missingPoints < OPTIMISTIC_MISSING_GRADE_MAX_MISSING_POINTS;
-      const canBeAdjusted = rawStatus !== "approved" && rawStatus !== "not_assessed" && !ignoredItineraryNoResult && !optimisticApproval;
+      const eligibleForAdjustment = rawStatus !== "approved" && rawStatus !== "not_assessed" && !ignoredItineraryNoResult;
+      const canBeAdjusted = eligibleForAdjustment && !optimisticApproval;
       let adjustmentSource: FinalAdjustmentSource = null;
-      if (canBeAdjusted) {
-        if (!considerFormativeItineraries && isItinerary && (rawStatus === "final_exam" || rawStatus === "failed")) {
-          adjustmentSource = "itinerary";
-        } else if (manualSet.has(subjectId)) {
-          adjustmentSource = "manual";
-        }
+      if (eligibleForAdjustment && manualSet.has(subjectId)) {
+        adjustmentSource = "manual";
+      } else if (canBeAdjusted && !considerFormativeItineraries && isItinerary && (rawStatus === "final_exam" || rawStatus === "failed")) {
+        adjustmentSource = "itinerary";
       }
 
       const needsAdjustment = adjustmentSource !== null;

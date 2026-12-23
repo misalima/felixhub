@@ -40,6 +40,51 @@ export function createStudentAutosave(initial: Record<string, StudentDraft>, isF
     return fields.filter((field) => retry?.has(field) || !isSameValue(draft[field], baseline?.[field]));
   }
 
+  function save(
+    id: string,
+    getDraft: () => StudentDraft | undefined,
+    write: (patch: StudentPatch) => Promise<unknown>,
+    onState: (state: "saving" | "saved" | "error") => void,
+  ): Promise<boolean> {
+    const current = inFlight.get(id);
+    if (current) return current;
+
+    const initialDraft = getDraft();
+    if (!initialDraft || !changedFields(id, initialDraft).length) return Promise.resolve(true);
+
+    const job = Promise.resolve().then(async () => {
+      while (true) {
+        const draft = getDraft();
+        if (!draft) return true;
+        const changed = changedFields(id, draft);
+        if (!changed.length) return true;
+        const patch: StudentPatch = Object.fromEntries(changed.map((field) => [field, draft[field]]));
+        // Keep an explicit unchecked value when the API would otherwise
+        // infer "discussed" from the other fields in this PATCH.
+        if (!draft.discussed && !changed.includes("discussed") && hasPedagogicalContent(patch)) {
+          patch.discussed = false;
+          changed.push("discussed");
+        }
+        try {
+          await write(patch);
+        } catch {
+          retryFields.set(id, new Set(changed));
+          return false;
+        }
+        saved.set(id, draft);
+        retryFields.delete(id);
+      }
+    }).then((ok) => {
+      inFlight.delete(id);
+      onState(ok ? "saved" : "error");
+      return ok;
+    });
+
+    inFlight.set(id, job);
+    onState("saving");
+    return job;
+  }
+
   return {
     hasPending(id: string, draft: StudentDraft) {
       return inFlight.has(id) || changedFields(id, draft).length > 0;
@@ -47,49 +92,6 @@ export function createStudentAutosave(initial: Record<string, StudentDraft>, isF
     acceptServerDraft(id: string, draft: StudentDraft) {
       saved.set(id, draft);
     },
-    save(
-      id: string,
-      getDraft: () => StudentDraft | undefined,
-      write: (patch: StudentPatch) => Promise<unknown>,
-      onState: (state: "saving" | "saved" | "error") => void,
-    ): Promise<boolean> {
-      const current = inFlight.get(id);
-      if (current) return current;
-
-      const initialDraft = getDraft();
-      if (!initialDraft || !changedFields(id, initialDraft).length) return Promise.resolve(true);
-
-      const job = Promise.resolve().then(async () => {
-        while (true) {
-          const draft = getDraft();
-          if (!draft) return true;
-          const changed = changedFields(id, draft);
-          if (!changed.length) return true;
-          const patch: StudentPatch = Object.fromEntries(changed.map((field) => [field, draft[field]]));
-          // Keep an explicit unchecked value when the API would otherwise
-          // infer "discussed" from the other fields in this PATCH.
-          if (!draft.discussed && !changed.includes("discussed") && hasPedagogicalContent(patch)) {
-            patch.discussed = false;
-            changed.push("discussed");
-          }
-          try {
-            await write(patch);
-          } catch {
-            retryFields.set(id, new Set(changed));
-            return false;
-          }
-          saved.set(id, draft);
-          retryFields.delete(id);
-        }
-      }).then((ok) => {
-        inFlight.delete(id);
-        onState(ok ? "saved" : "error");
-        return ok;
-      });
-
-      inFlight.set(id, job);
-      onState("saving");
-      return job;
-    },
+    save,
   };
 }

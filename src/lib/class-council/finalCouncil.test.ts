@@ -185,6 +185,7 @@ describe("avaliação final do estudante no 4º bimestre", () => {
     const mat = thirdGradeOptimistic.subjects.find((item) => item.subjectId === "mat")!;
     expect(mat.rawStatus).toBe("no_result");
     expect(mat.optimisticApproval).toBe(true);
+    expect(mat.adjustmentSource).toBeNull();
     expect(mat.countsAsPending).toBe(false);
     expect(thirdGradeOptimistic.noResultSubjects).toHaveLength(0);
     expect(thirdGradeOptimistic.status).toBe("approved");
@@ -218,6 +219,22 @@ describe("avaliação final do estudante no 4º bimestre", () => {
     expect(firstGradeOptimistic.status).toBe("approved");
     expect(firstGradeOptimistic.countsInFlowDenominator).toBe(true);
     expect(firstGradeOptimistic.countsAsFlowApproved).toBe(true);
+  });
+
+  it("respeita ajuste manual mesmo quando a disciplina ainda seria aprovada por projeção", () => {
+    const evaluation = evaluateFinalStudent(makeStudent({
+      gradeLevel: 3,
+      manualAdjustmentSubjectIds: ["mat"],
+      results: [
+        ...subjectResults("mat", "MATEMÁTICA", [6, 6, 5.1, null], [null, null, null, "*"]),
+        ...subjectResults("por", "PORTUGUÊS", [7, 7, 7, 7]),
+      ],
+    }));
+    const mat = evaluation.subjects.find((item) => item.subjectId === "mat")!;
+    expect(mat.optimisticApproval).toBe(true);
+    expect(mat.adjustmentSource).toBe("manual");
+    expect(mat.needsAdjustment).toBe(true);
+    expect(evaluation.status).toBe("approved");
   });
 
   it("ignora disciplinas s/n no cálculo de aprovação", () => {

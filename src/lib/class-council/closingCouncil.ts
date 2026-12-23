@@ -14,6 +14,7 @@ import type {
 export type ClosingStudentInput = FinalStudentInput & {
   failedSubjectIds?: readonly string[];
   inheritedAdjustmentSubjectIds?: readonly string[];
+  discussed?: boolean;
 };
 
 const CLOSING_OVERRIDES: ReadonlySet<string> = new Set([
@@ -152,13 +153,8 @@ export function evaluateClosingStudent(
     reasonLabel = "Fora do fluxo";
   }
 
-  const needsDeliberation = status !== "transferred" && (
-    status !== "approved"
-    || isManualOverride
-    || pendingCount > 0
-    || approvedByDecisionSubjects.length > 0
-    || failedCount > 0
-  );
+  const deliberationCase = status !== "transferred" && status !== "approved";
+  const needsDeliberation = !input.discussed && deliberationCase;
 
   return {
     status,
@@ -167,6 +163,7 @@ export function evaluateClosingStudent(
     gradeLevel: input.gradeLevel,
     reasonLabel,
     needsDeliberation,
+    deliberationCase,
     subjects,
     failedSubjects,
     pendingExamSubjects,
@@ -195,13 +192,79 @@ export function approveDecidableSubjects(
   };
 }
 
+export type LonePendingSubjectAction = {
+  enrollmentId: string;
+  studentName: string;
+  subjectId: string;
+  subjectName: string;
+};
+
+export type LonePendingSubjectPlan = {
+  approved: LonePendingSubjectAction[];
+  skippedReprove: LonePendingSubjectAction[];
+};
+
+function unresolvedClosingSubjects(evaluation: ClosingStudentEvaluation) {
+  return evaluation.subjects.filter((subject) => subject.situation === "pending_exam" || subject.situation === "failed");
+}
+
+export function approveLonePendingSubject(
+  draft: {
+    gradeAdjustmentSubjectIds: readonly string[];
+    allowFinalExamSubjectIds: readonly string[];
+    failedSubjectIds: readonly string[];
+  },
+  subjectId: string,
+) {
+  const approved = new Set(draft.gradeAdjustmentSubjectIds);
+  approved.add(subjectId);
+  return {
+    gradeAdjustmentSubjectIds: [...approved],
+    allowFinalExamSubjectIds: draft.allowFinalExamSubjectIds.filter((id) => id !== subjectId),
+    failedSubjectIds: draft.failedSubjectIds.filter((id) => id !== subjectId),
+  };
+}
+
+export function planLonePendingSubjectApprovals(
+  students: ReadonlyArray<{ enrollmentId: string; name: string; evaluation: ClosingStudentEvaluation }>,
+): LonePendingSubjectPlan {
+  const approved: LonePendingSubjectAction[] = [];
+  const skippedReprove: LonePendingSubjectAction[] = [];
+  for (const student of students) {
+    const { evaluation } = student;
+    if (evaluation.status === "dropout" || evaluation.status === "transferred" || evaluation.status === "failed_attendance") {
+      continue;
+    }
+    const unresolved = unresolvedClosingSubjects(evaluation);
+    if (unresolved.length !== 1) continue;
+    const subject = unresolved[0];
+    const row = {
+      enrollmentId: student.enrollmentId,
+      studentName: student.name,
+      subjectId: subject.subjectId,
+      subjectName: subject.subjectName,
+    };
+    if (subject.decision === "failed") {
+      skippedReprove.push(row);
+      continue;
+    }
+    if (!subject.canDecide) continue;
+    approved.push(row);
+  }
+  const byName = (a: LonePendingSubjectAction, b: LonePendingSubjectAction) => a.studentName.localeCompare(b.studentName, "pt-BR");
+  return {
+    approved: approved.sort(byName),
+    skippedReprove: skippedReprove.sort(byName),
+  };
+}
+
 export function closingStatusLabel(status: ClosingCouncilStatus, gradeLevel?: 1 | 2 | 3 | null): string {
   if (status === "approved") return "Aprovado";
   if (status === "partial_progression") return "Aprovado com progressão parcial";
   if (status === "conditional_approval") return "Em recuperação";
   if (status === "pending_decision") return "Aguardando decisão";
-  if (status === "failed_grade") return gradeLevel === 3 ? "Não aprovado" : "Não aprovado por nota";
-  if (status === "failed_attendance") return gradeLevel === 3 ? "Não aprovado" : "Não aprovado por frequência";
+  if (status === "failed_grade") return gradeLevel === 3 ? "Reprovado" : "Reprovado por nota";
+  if (status === "failed_attendance") return gradeLevel === 3 ? "Reprovado" : "Reprovado por frequência";
   if (status === "dropout") return "Desistente";
   return "Transferido(a)";
 }
@@ -284,6 +347,7 @@ export function closingEvaluationInput(
     allowFinalExamSubjectIds?: string[];
     failedSubjectIds?: string[];
     inheritedAdjustmentSubjectIds?: string[];
+    discussed?: boolean;
     results: Array<{ subject_id: string; subjectName: string; term: number; grade: number | null; grade_marker: string | null }>;
   },
   gradeLevel: 1 | 2 | 3 | null,
@@ -298,6 +362,7 @@ export function closingEvaluationInput(
     manualAllowFinalExamSubjectIds: student.allowFinalExamSubjectIds ?? [],
     failedSubjectIds: student.failedSubjectIds ?? [],
     inheritedAdjustmentSubjectIds: student.inheritedAdjustmentSubjectIds ?? [],
+    discussed: student.discussed,
     results: student.results.map((item) => ({
       subjectId: item.subject_id,
       subjectName: item.subjectName,
