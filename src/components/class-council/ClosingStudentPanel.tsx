@@ -33,6 +33,24 @@ export function closingStatusClass(status: ClosingCouncilStatus, selected = fals
   return "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300";
 }
 
+function closingOutcomeSurfaceClass(status: ClosingCouncilStatus): string {
+  if (status === "approved") return "border-emerald-200 bg-emerald-50/80 dark:border-emerald-900/80 dark:bg-emerald-950/20";
+  if (status === "partial_progression") return "border-amber-200 bg-amber-50/80 dark:border-amber-900/80 dark:bg-amber-950/20";
+  if (status === "conditional_approval") return "border-violet-200 bg-violet-50/80 dark:border-violet-900/80 dark:bg-violet-950/20";
+  if (status === "pending_decision") return "border-orange-200 bg-orange-50/80 dark:border-orange-900/80 dark:bg-orange-950/20";
+  if (status === "transferred") return "border-sky-200 bg-sky-50/80 dark:border-sky-900/80 dark:bg-sky-950/20";
+  return "border-rose-200 bg-rose-50/80 dark:border-rose-900/80 dark:bg-rose-950/20";
+}
+
+function closingOutcomeTitleClass(status: ClosingCouncilStatus): string {
+  if (status === "approved") return "text-emerald-950 dark:text-emerald-200";
+  if (status === "partial_progression") return "text-amber-950 dark:text-amber-200";
+  if (status === "conditional_approval") return "text-violet-950 dark:text-violet-200";
+  if (status === "pending_decision") return "text-orange-950 dark:text-orange-200";
+  if (status === "transferred") return "text-sky-950 dark:text-sky-200";
+  return "text-rose-950 dark:text-rose-200";
+}
+
 function subjectBadgeClass(subject: ClosingSubjectEvaluation): string {
   if (subject.situation === "approved") {
     return subject.decision === "approved"
@@ -165,50 +183,77 @@ export function ClosingStudentPanel({
         </div>
       </div>
 
-      <section className="mb-4 rounded-xl border bg-muted/20 px-4 py-3">
-        <div className="grid items-center gap-3 sm:min-h-[55px] sm:grid-cols-[minmax(0,1fr)_260px]">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-sm font-semibold ${closingStatusClass(evaluation.status)}`}>
-              {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
-            </span>
-            {evaluation.reasonLabel && <span className="text-xs text-muted-foreground">{evaluation.reasonLabel}</span>}
-            {evaluation.isManualOverride && <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">Manual</Badge>}
-          </div>
-          {!readOnly && !inactive && (
-            <div className="w-full sm:w-[260px]">
-              <Select
-                value={draft.finalResultOverride ?? "auto"}
-                onValueChange={(value) => {
-                  const finalResultOverride = value === "auto" ? null : value as FinalResultOverride;
-                  if (isThirdGrade && finalResultOverride === "approved") {
-                    updateDraft({
-                      finalResultOverride,
-                      ...approveDecidableSubjects(evaluation.subjects, draft),
-                    });
-                    return;
-                  }
-                  updateDraft({ finalResultOverride });
-                }}
+      <section className={`mb-4 rounded-xl border px-4 py-3.5 ${closingOutcomeSurfaceClass(evaluation.status)}`}>
+        <div className="min-w-0">
+          {!readOnly && !inactive ? (
+            <Select
+              value={draft.finalResultOverride ?? "auto"}
+              onValueChange={(value) => {
+                const finalResultOverride = value === "auto" ? null : value as FinalResultOverride;
+                if (isThirdGrade && finalResultOverride === "approved") {
+                  updateDraft({
+                    finalResultOverride,
+                    ...approveDecidableSubjects(evaluation.subjects, draft),
+                  });
+                  return;
+                }
+                updateDraft({ finalResultOverride });
+              }}
+            >
+              <SelectTrigger
+                aria-label="Alterar o resultado do conselho final"
+                className={`h-auto max-w-full gap-1.5 rounded-md border-0 bg-transparent px-1 py-0.5 shadow-none hover:bg-black/5 focus-visible:bg-black/5 dark:bg-transparent dark:hover:bg-white/10 dark:focus-visible:bg-white/10 [&_svg]:text-current [&_svg]:opacity-55 ${closingOutcomeTitleClass(evaluation.status)}`}
               >
-                <SelectTrigger aria-label="Decisão do conselho final para o estudante" className="h-9 text-[13px] font-semibold">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">{closingStatusLabel(evaluation.automaticStatus, evaluation.gradeLevel)} (automático)</SelectItem>
-                  <SelectItem value="approved">Aprovado</SelectItem>
-                  {!isThirdGrade && <SelectItem value="partial_progression">Aprovado com progressão parcial</SelectItem>}
-                  <SelectItem value="conditional_approval">Em recuperação</SelectItem>
-                  <SelectItem value="failed_grade">Não aprovado por nota</SelectItem>
-                  <SelectItem value="failed_attendance">Não aprovado por frequência</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+                <span className="text-left text-xl font-semibold tracking-tight">
+                  {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">{closingStatusLabel(evaluation.automaticStatus, evaluation.gradeLevel)} (automático)</SelectItem>
+                <SelectItem value="approved">Aprovado</SelectItem>
+                {!isThirdGrade && <SelectItem value="partial_progression">Aprovado com progressão parcial</SelectItem>}
+                <SelectItem value="conditional_approval">Em recuperação</SelectItem>
+                <SelectItem value="failed_grade">{isThirdGrade ? "Reprovado (nota)" : "Reprovado por nota"}</SelectItem>
+                <SelectItem value="failed_attendance">{isThirdGrade ? "Reprovado (frequência)" : "Reprovado por frequência"}</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : (
+            <p className={`px-1 text-xl font-semibold tracking-tight ${closingOutcomeTitleClass(evaluation.status)}`}>
+              {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
+            </p>
           )}
+          <p className={`mt-0.5 px-1 text-sm ${closingOutcomeTitleClass(evaluation.status)} opacity-80`}>
+            {[
+              evaluation.reasonLabel,
+              evaluation.isManualOverride ? "decisão do conselho" : "automático",
+            ].filter(Boolean).join(" · ")}
+          </p>
         </div>
-        <div className="mt-3 grid gap-2 border-t pt-3 text-xs sm:min-h-[45px] sm:grid-cols-3">
-          <p><span className="font-medium text-rose-700 dark:text-rose-300">Reprovadas:</span> {evaluation.failedSubjects.length ? evaluation.failedSubjects.map((subject) => shortSubjectName(subject.subjectName)).join(", ") : "nenhuma"}</p>
-          <p><span className="font-medium text-amber-700 dark:text-amber-300">Provas pendentes:</span> {evaluation.pendingExamSubjects.length ? evaluation.pendingExamSubjects.map((subject) => shortSubjectName(subject.subjectName)).join(", ") : "nenhuma"}</p>
-          <p><span className="font-medium text-sky-700 dark:text-sky-300">Aprovadas pelo conselho:</span> {evaluation.approvedByDecisionSubjects.length ? evaluation.approvedByDecisionSubjects.map((subject) => `${shortSubjectName(subject.subjectName)}${subject.inherited ? " (4º bim.)" : ""}`).join(", ") : "nenhuma"}</p>
+        <div className="mt-3 grid gap-3 border-t border-black/10 pt-3 dark:border-white/10 sm:grid-cols-3">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-rose-800 dark:text-rose-300">Reprovadas</p>
+            <p className={`mt-0.5 text-sm leading-5 ${closingOutcomeTitleClass(evaluation.status)} opacity-90`}>
+              {evaluation.failedSubjects.length
+                ? evaluation.failedSubjects.map((subject) => shortSubjectName(subject.subjectName)).join(", ")
+                : "Nenhuma"}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Provas pendentes</p>
+            <p className={`mt-0.5 text-sm leading-5 ${closingOutcomeTitleClass(evaluation.status)} opacity-90`}>
+              {evaluation.pendingExamSubjects.length
+                ? evaluation.pendingExamSubjects.map((subject) => shortSubjectName(subject.subjectName)).join(", ")
+                : "Nenhuma"}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-sky-800 dark:text-sky-300">Aprovadas pelo conselho</p>
+            <p className={`mt-0.5 text-sm leading-5 ${closingOutcomeTitleClass(evaluation.status)} opacity-90`}>
+              {evaluation.approvedByDecisionSubjects.length
+                ? evaluation.approvedByDecisionSubjects.map((subject) => `${shortSubjectName(subject.subjectName)}${subject.inherited ? " (4º bim.)" : ""}`).join(", ")
+                : "Nenhuma"}
+            </p>
+          </div>
         </div>
       </section>
 
@@ -230,8 +275,8 @@ export function ClosingStudentPanel({
               <th className="px-1 py-2 text-center">1º</th>
               <th className="px-1 py-2 text-center">2º</th>
               <th className="px-1 py-2 text-center">3º</th>
-              <th className="bg-primary/10 px-1 py-2 text-center">4º</th>
-              <th className="px-1 py-2 text-center">Pontos</th>
+              <th className="px-1 py-2 text-center">4º</th>
+              <th className="bg-primary/10 px-1 py-2 text-center">Pontos</th>
               <th className="px-1 py-2 text-center">Situação</th>
               <th className="py-2 pl-1 pr-2.5 text-right">Decisão do conselho</th>
             </tr>
@@ -247,9 +292,9 @@ export function ClosingStudentPanel({
                 </td>
                 {[1, 2, 3, 4].map((term) => {
                   const result = student.results.find((item) => item.subject_id === subject.subjectId && item.term === term);
-                  return <td key={term} className={`px-1 py-2 text-center tabular-nums ${term === 4 ? "bg-primary/5 font-semibold" : ""}`}>{formatGradeCell(result)}</td>;
+                  return <td key={term} className="px-1 py-2 text-center tabular-nums">{formatGradeCell(result)}</td>;
                 })}
-                <td className="px-1 py-2 text-center tabular-nums" title="Soma dos quatro bimestres; aprovação com 24,0 pontos">
+                <td className="bg-primary/5 px-1 py-2 text-center font-semibold tabular-nums" title="Soma dos quatro bimestres; aprovação com 24,0 pontos">
                   {subject.situation === "not_assessed" ? "—" : formatNum(subject.accumulatedPoints)}
                 </td>
                 <td className="px-1 py-2 text-center">
