@@ -428,8 +428,8 @@ export function ClosingClassWorkspace({
         </TabsList>
 
         <TabsContent value="students">
-          <div className="grid min-h-[680px] overflow-hidden rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card">
-            <aside className="flex min-h-0 flex-col border-b lg:border-b-0 lg:border-r">
+          <div className="grid overflow-hidden rounded-2xl border bg-white lg:grid-cols-[360px_minmax(0,1fr)] dark:bg-card">
+            <aside className="flex max-h-[min(50vh,28rem)] min-h-0 flex-col overflow-hidden border-b lg:h-0 lg:max-h-none lg:min-h-full lg:border-b-0 lg:border-r">
               <div className="grid shrink-0 gap-2 border-b p-3">
                 <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as typeof statusFilter)}>
                   <SelectTrigger aria-label="Filtrar estudantes" className="h-8 text-xs"><SelectValue /></SelectTrigger>
