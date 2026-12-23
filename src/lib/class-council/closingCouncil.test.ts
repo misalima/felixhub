@@ -56,6 +56,35 @@ describe("conselho final", () => {
     expect(evaluation.status).toBe("pending_decision");
   });
 
+  it("aplica Aprovar em disciplina única ainda sem nota do 4º bimestre", () => {
+    const results = [
+      ...subject("mat", 28),
+      { subjectId: "prat", subjectName: "PRÁTICAS DE LGG E CHS NO TERRITÓRIO", term: 1, grade: 8, gradeMarker: null },
+      { subjectId: "prat", subjectName: "PRÁTICAS DE LGG E CHS NO TERRITÓRIO", term: 2, grade: 7.5, gradeMarker: null },
+      { subjectId: "prat", subjectName: "PRÁTICAS DE LGG E CHS NO TERRITÓRIO", term: 3, grade: 7, gradeMarker: null },
+      { subjectId: "prat", subjectName: "PRÁTICAS DE LGG E CHS NO TERRITÓRIO", term: 4, grade: null, gradeMarker: "*" },
+    ];
+    const pending = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results,
+    }), { considerFormativeItineraries: true });
+    expect(pending.status).toBe("pending_decision");
+    expect(pending.pendingExamSubjects.map((item) => item.subjectId)).toEqual(["prat"]);
+    expect(planLonePendingSubjectApprovals([{ enrollmentId: "a", name: "Ana", evaluation: pending }]).approved).toHaveLength(1);
+
+    const approved = evaluateClosingStudent(student({
+      gradeLevel: 3,
+      results,
+      manualAdjustmentSubjectIds: ["prat"],
+    }), { considerFormativeItineraries: true });
+    expect(approved.status).toBe("approved");
+    expect(approved.subjects.find((item) => item.subjectId === "prat")).toMatchObject({
+      situation: "approved",
+      decision: "approved",
+    });
+    expect(planLonePendingSubjectApprovals([{ enrollmentId: "a", name: "Ana", evaluation: approved }]).approved).toHaveLength(0);
+  });
+
   it("permite decidir aprovar, reprovar ou manter a prova pendente em cada disciplina", () => {
     const results = [...subject("mat", 28), ...recoverySubjects(1)];
     const approved = evaluateClosingStudent(student({ gradeLevel: 3, results, manualAdjustmentSubjectIds: ["r0"] }));
