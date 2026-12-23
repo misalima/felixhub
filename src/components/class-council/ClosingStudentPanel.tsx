@@ -110,6 +110,14 @@ export function ClosingStudentPanel({
   const isThirdGrade = evaluation.gradeLevel === 3;
   const inactive = evaluation.status === "dropout" || evaluation.status === "transferred";
   const printBlocked = state === "saving" || state === "error";
+  const canEditOutcome = !readOnly && !inactive;
+
+  function approveStudent() {
+    updateDraft({
+      finalResultOverride: "approved",
+      ...approveDecidableSubjects(evaluation.subjects, draft),
+    });
+  }
 
   function setSubjectDecision(subjectId: string, decision: ClosingSubjectDecision) {
     if (readOnly) return;
@@ -184,50 +192,60 @@ export function ClosingStudentPanel({
       </div>
 
       <section className={`mb-4 rounded-xl border px-4 py-3.5 ${closingOutcomeSurfaceClass(evaluation.status)}`}>
-        <div className="min-w-0">
-          {!readOnly && !inactive ? (
-            <Select
-              value={draft.finalResultOverride ?? "auto"}
-              onValueChange={(value) => {
-                const finalResultOverride = value === "auto" ? null : value as FinalResultOverride;
-                if (isThirdGrade && finalResultOverride === "approved") {
-                  updateDraft({
-                    finalResultOverride,
-                    ...approveDecidableSubjects(evaluation.subjects, draft),
-                  });
-                  return;
-                }
-                updateDraft({ finalResultOverride });
-              }}
-            >
-              <SelectTrigger
-                aria-label="Alterar o resultado do conselho final"
-                className={`h-auto max-w-full gap-1.5 rounded-md border-0 bg-transparent px-1 py-0.5 shadow-none hover:bg-black/5 focus-visible:bg-black/5 dark:bg-transparent dark:hover:bg-white/10 dark:focus-visible:bg-white/10 [&_svg]:text-current [&_svg]:opacity-55 ${closingOutcomeTitleClass(evaluation.status)}`}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            {canEditOutcome ? (
+              <Select
+                value={draft.finalResultOverride ?? "auto"}
+                onValueChange={(value) => {
+                  const finalResultOverride = value === "auto" ? null : value as FinalResultOverride;
+                  if (isThirdGrade && finalResultOverride === "approved") {
+                    approveStudent();
+                    return;
+                  }
+                  updateDraft({ finalResultOverride });
+                }}
               >
-                <span className="text-left text-xl font-semibold tracking-tight">
-                  {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">{closingStatusLabel(evaluation.automaticStatus, evaluation.gradeLevel)} (automático)</SelectItem>
-                <SelectItem value="approved">Aprovado</SelectItem>
-                {!isThirdGrade && <SelectItem value="partial_progression">Aprovado com progressão parcial</SelectItem>}
-                <SelectItem value="conditional_approval">Em recuperação</SelectItem>
-                <SelectItem value="failed_grade">{isThirdGrade ? "Reprovado (nota)" : "Reprovado por nota"}</SelectItem>
-                <SelectItem value="failed_attendance">{isThirdGrade ? "Reprovado (frequência)" : "Reprovado por frequência"}</SelectItem>
-              </SelectContent>
-            </Select>
-          ) : (
-            <p className={`px-1 text-xl font-semibold tracking-tight ${closingOutcomeTitleClass(evaluation.status)}`}>
-              {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
+                <SelectTrigger
+                  aria-label="Alterar o resultado do conselho final"
+                  className={`h-auto max-w-full gap-1.5 rounded-md border-0 bg-transparent px-1 py-0.5 shadow-none hover:bg-black/5 focus-visible:bg-black/5 dark:bg-transparent dark:hover:bg-white/10 dark:focus-visible:bg-white/10 [&_svg]:text-current [&_svg]:opacity-55 ${closingOutcomeTitleClass(evaluation.status)}`}
+                >
+                  <span className="text-left text-xl font-semibold tracking-tight">
+                    {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">{closingStatusLabel(evaluation.automaticStatus, evaluation.gradeLevel)} (automático)</SelectItem>
+                  <SelectItem value="approved">Aprovado</SelectItem>
+                  {!isThirdGrade && <SelectItem value="partial_progression">Aprovado com progressão parcial</SelectItem>}
+                  <SelectItem value="conditional_approval">Em recuperação</SelectItem>
+                  <SelectItem value="failed_grade">{isThirdGrade ? "Reprovado (nota)" : "Reprovado por nota"}</SelectItem>
+                  <SelectItem value="failed_attendance">{isThirdGrade ? "Reprovado (frequência)" : "Reprovado por frequência"}</SelectItem>
+                </SelectContent>
+              </Select>
+            ) : (
+              <p className={`px-1 text-xl font-semibold tracking-tight ${closingOutcomeTitleClass(evaluation.status)}`}>
+                {closingStatusLabel(evaluation.status, evaluation.gradeLevel)}
+              </p>
+            )}
+            <p className={`mt-0.5 px-1 text-sm ${closingOutcomeTitleClass(evaluation.status)} opacity-80`}>
+              {[
+                evaluation.reasonLabel,
+                evaluation.isManualOverride ? "decisão do conselho" : "automático",
+              ].filter(Boolean).join(" · ")}
             </p>
+          </div>
+          {isThirdGrade && canEditOutcome && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={approveStudent}
+              aria-label="Aprovar o estudante em todas as disciplinas"
+              className="shrink-0 bg-emerald-600 text-white hover:bg-emerald-700"
+            >
+              Aprovar
+            </Button>
           )}
-          <p className={`mt-0.5 px-1 text-sm ${closingOutcomeTitleClass(evaluation.status)} opacity-80`}>
-            {[
-              evaluation.reasonLabel,
-              evaluation.isManualOverride ? "decisão do conselho" : "automático",
-            ].filter(Boolean).join(" · ")}
-          </p>
         </div>
         <div className="mt-3 grid gap-3 border-t border-black/10 pt-3 dark:border-white/10 sm:grid-cols-3">
           <div className="min-w-0">
