@@ -611,6 +611,224 @@ export type Database = {
           },
         ]
       }
+      class_council_monitoring_divergences: {
+        Row: {
+          council_class_id: string
+          council_id: string
+          created_at: string
+          divergence_key: string
+          enrollment_id: string | null
+          id: string
+          status: string
+          subject_id: string | null
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          council_class_id: string
+          council_id: string
+          created_at?: string
+          divergence_key: string
+          enrollment_id?: string | null
+          id?: string
+          status?: string
+          subject_id?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          council_class_id?: string
+          council_id?: string
+          created_at?: string
+          divergence_key?: string
+          enrollment_id?: string | null
+          id?: string
+          status?: string
+          subject_id?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "class_council_monitoring_divergences_council_class_id_fkey"
+            columns: ["council_class_id"]
+            isOneToOne: false
+            referencedRelation: "class_council_classes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_monitoring_divergences_council_id_fkey"
+            columns: ["council_id"]
+            isOneToOne: false
+            referencedRelation: "class_councils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_monitoring_divergences_enrollment_id_fkey"
+            columns: ["enrollment_id"]
+            isOneToOne: false
+            referencedRelation: "class_council_enrollments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_monitoring_divergences_subject_id_fkey"
+            columns: ["subject_id"]
+            isOneToOne: false
+            referencedRelation: "class_council_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_monitoring_divergences_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      class_council_sageal_map_history: {
+        Row: {
+          council_class_id: string
+          council_id: string
+          divergent_student_count: number
+          file_sha256: string
+          id: string
+          matched_student_count: number
+          original_file_name: string
+          resolved_divergence_count: number
+          source_generated_at: string | null
+          student_count: number
+          uploaded_at: string
+          uploaded_by: string
+          version: number
+        }
+        Insert: {
+          council_class_id: string
+          council_id: string
+          divergent_student_count?: number
+          file_sha256: string
+          id?: string
+          matched_student_count?: number
+          original_file_name: string
+          resolved_divergence_count?: number
+          source_generated_at?: string | null
+          student_count?: number
+          uploaded_at?: string
+          uploaded_by: string
+          version: number
+        }
+        Update: {
+          council_class_id?: string
+          council_id?: string
+          divergent_student_count?: number
+          file_sha256?: string
+          id?: string
+          matched_student_count?: number
+          original_file_name?: string
+          resolved_divergence_count?: number
+          source_generated_at?: string | null
+          student_count?: number
+          uploaded_at?: string
+          uploaded_by?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "class_council_sageal_map_history_council_class_id_fkey"
+            columns: ["council_class_id"]
+            isOneToOne: false
+            referencedRelation: "class_council_classes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_sageal_map_history_council_id_fkey"
+            columns: ["council_id"]
+            isOneToOne: false
+            referencedRelation: "class_councils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_sageal_map_history_uploaded_by_fkey"
+            columns: ["uploaded_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      class_council_sageal_maps: {
+        Row: {
+          council_class_id: string
+          council_id: string
+          file_sha256: string
+          id: string
+          official_code: string
+          original_file_name: string
+          parsed_data: Json
+          source_generated_at: string | null
+          student_count: number
+          subject_count: number
+          updated_at: string
+          upload_count: number
+          uploaded_at: string
+          uploaded_by: string
+        }
+        Insert: {
+          council_class_id: string
+          council_id: string
+          file_sha256: string
+          id?: string
+          official_code: string
+          original_file_name: string
+          parsed_data?: Json
+          source_generated_at?: string | null
+          student_count?: number
+          subject_count?: number
+          updated_at?: string
+          upload_count?: number
+          uploaded_at?: string
+          uploaded_by: string
+        }
+        Update: {
+          council_class_id?: string
+          council_id?: string
+          file_sha256?: string
+          id?: string
+          official_code?: string
+          original_file_name?: string
+          parsed_data?: Json
+          source_generated_at?: string | null
+          student_count?: number
+          subject_count?: number
+          updated_at?: string
+          upload_count?: number
+          uploaded_at?: string
+          uploaded_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "class_council_sageal_maps_council_class_id_fkey"
+            columns: ["council_class_id"]
+            isOneToOne: false
+            referencedRelation: "class_council_classes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_sageal_maps_council_id_fkey"
+            columns: ["council_id"]
+            isOneToOne: false
+            referencedRelation: "class_councils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "class_council_sageal_maps_uploaded_by_fkey"
+            columns: ["uploaded_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       class_council_participants: {
         Row: {
           council_class_id: string

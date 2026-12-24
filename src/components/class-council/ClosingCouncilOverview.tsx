@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, ArrowUpRight, BarChart3, BookOpenCheck, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Download, GraduationCap, Loader2, Megaphone, Printer, RefreshCw, RotateCcw, Search, Trash2, Upload } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowUpRight, BarChart3, BookOpenCheck, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Download, FileCheck2, GraduationCap, Loader2, Megaphone, Printer, RefreshCw, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -166,6 +166,14 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
           <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays className="h-4 w-4" />{new Date(`${council.meeting_date}T12:00:00`).toLocaleDateString("pt-BR")} · Ensino Regular</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {council.current_import_id && (
+            <Button variant="outline" asChild>
+              <Link href={`/hub/conselhos/${councilId}/monitoramento`}>
+                <FileCheck2 className="h-4 w-4" />
+                Monitoramento SAGEAL
+              </Link>
+            </Button>
+          )}
           {council.current_import_id && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button variant="outline"><Printer className="h-4 w-4" />Relatórios<ChevronDown className="h-4 w-4 opacity-70" /></Button></DropdownMenuTrigger>
