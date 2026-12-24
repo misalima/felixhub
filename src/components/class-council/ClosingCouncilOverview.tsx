@@ -1,23 +1,58 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, BarChart3, BookOpenCheck, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Download, GraduationCap, Loader2, Megaphone, Printer, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowUpRight, BarChart3, BookOpenCheck, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Download, GraduationCap, Loader2, Megaphone, Printer, RefreshCw, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { FlowTargetBar, ItineraryToggleControl } from "@/components/class-council/FinalCouncilWidgets";
-import { closingFlowTargetSummary } from "@/lib/class-council/closingCouncil";
+import { closingFlowTargetSummary, closingStatusLabel } from "@/lib/class-council/closingCouncil";
 import { councilFetch } from "@/lib/class-council/client";
-import { classStatusBadgeClass, classStatusLabel } from "@/lib/class-council/presentation";
+import { classStatusBadgeClass, classStatusLabel, shortSubjectName } from "@/lib/class-council/presentation";
 import { classCouncilQueryKeys } from "@/hooks/useClassCouncils";
 import type { CouncilPageData } from "@/services/server/classCouncilService";
+import type { ClosingCouncilStatus } from "@/types/class-council";
 
 const statusLabels: Record<string, string> = { draft: "Rascunho", preparation: "Preparação", in_progress: "Em andamento", completed: "Concluído", reopened: "Reaberto" };
+
+type SummaryCardKey = "approved" | "partial_progression" | "conditional_approval" | "pending_decision" | "not_approved" | "for_deliberation";
+
+const summaryCards: Array<{ key: SummaryCardKey; label: string; description: string; empty: string }> = [
+  { key: "approved", label: "Aprovados", description: "Estudantes aprovados em todas as disciplinas.", empty: "Nenhum estudante aprovado." },
+  { key: "partial_progression", label: "Progressão parcial", description: "Estudantes da 1ª e da 2ª séries com 1 a 4 disciplinas reprovadas.", empty: "Nenhum estudante em progressão parcial." },
+  { key: "conditional_approval", label: "Em recuperação", description: "Estudantes com aprovação condicionada ao comparecimento para a prova pendente.", empty: "Nenhum estudante em recuperação." },
+  { key: "pending_decision", label: "Aguardando decisão", description: "Estudantes com prova pendente ainda sem decisão do conselho.", empty: "Nenhum estudante aguardando decisão." },
+  { key: "not_approved", label: "Reprovados", description: "Estudantes reprovados por nota, por frequência ou por desistência.", empty: "Nenhum estudante reprovado." },
+  { key: "for_deliberation", label: "Para deliberação", description: "Estudantes que ainda não estão aprovados e ainda não foram marcados como discutidos.", empty: "Nenhum estudante para deliberação." },
+];
+
+function normalizeSearch(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+}
+
+function studentMatchesCard(student: CouncilPageData["studentDetails"][number], key: SummaryCardKey) {
+  const evaluation = student.closingEvaluation;
+  if (!evaluation) return false;
+  if (key === "not_approved") return evaluation.status === "failed_grade" || evaluation.status === "failed_attendance" || evaluation.status === "dropout";
+  if (key === "for_deliberation") return evaluation.needsDeliberation;
+  return evaluation.status === key;
+}
+
+function cardCount(summary: NonNullable<CouncilPageData["closingSummary"]>, key: SummaryCardKey) {
+  if (key === "approved") return summary.approved;
+  if (key === "partial_progression") return summary.partialProgression;
+  if (key === "conditional_approval") return summary.conditionalApproval;
+  if (key === "pending_decision") return summary.pendingDecision;
+  if (key === "not_approved") return summary.notApproved;
+  return summary.forDeliberation;
+}
 
 export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageData; councilId: string }) {
   const router = useRouter();
@@ -27,6 +62,40 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
   const [busy, setBusy] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [error, setError] = useState("");
+  const [activeCard, setActiveCard] = useState<SummaryCardKey | null>(null);
+  const [cardSearch, setCardSearch] = useState("");
+  const activeCardMeta = summaryCards.find((card) => card.key === activeCard) ?? null;
+
+  const cardStudents = useMemo(() => {
+    if (!activeCard) return [];
+    return data.studentDetails
+      .filter((student) => studentMatchesCard(student, activeCard))
+      .sort((a, b) => a.className.localeCompare(b.className, "pt-BR") || a.name.localeCompare(b.name, "pt-BR"));
+  }, [activeCard, data.studentDetails]);
+
+  const visibleCardStudents = useMemo(() => {
+    const query = normalizeSearch(cardSearch);
+    if (!query) return cardStudents;
+    return cardStudents.filter((student) => {
+      const evaluation = student.closingEvaluation;
+      const subjects = [
+        ...(evaluation?.failedSubjects.map((subject) => subject.subjectName) ?? []),
+        ...(evaluation?.pendingExamSubjects.map((subject) => subject.subjectName) ?? []),
+      ].join(" ");
+      const status = evaluation ? closingStatusLabel(evaluation.status as ClosingCouncilStatus, evaluation.gradeLevel) : "";
+      return normalizeSearch(`${student.name} ${student.enrollmentNumber} ${student.className} ${subjects} ${status} ${evaluation?.reasonLabel ?? ""}`).includes(query);
+    });
+  }, [cardSearch, cardStudents]);
+
+  const cardGroups = useMemo(() => {
+    const groups: Array<{ classId: string; className: string; students: typeof visibleCardStudents }> = [];
+    for (const student of visibleCardStudents) {
+      const current = groups.at(-1);
+      if (current && current.classId === student.classId) current.students.push(student);
+      else groups.push({ classId: student.classId, className: student.className, students: [student] });
+    }
+    return groups;
+  }, [visibleCardStudents]);
 
   const refresh = async () => {
     await Promise.all([
@@ -73,20 +142,13 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
     }
   }
 
-  const cards = summary ? [
-    { label: "Aprovados", value: summary.approved },
-    { label: "Progressão parcial", value: summary.partialProgression },
-    { label: "Em recuperação", value: summary.conditionalApproval },
-    { label: "Aguardando decisão", value: summary.pendingDecision },
-    { label: "Reprovados", value: summary.notApproved },
-    { label: "Para deliberação", value: summary.forDeliberation },
-  ] : [];
+  const cards = summary ? summaryCards.map((card) => ({ ...card, value: cardCount(summary, card.key) })) : [];
 
   const reports = [
     { href: `/hub/conselhos/${councilId}/imprimir`, label: "Relatório de decisões", description: "Decisões por turma e estudante", icon: Printer },
     { href: `/hub/conselhos/${councilId}/recuperacao/imprimir`, label: "Estudantes em recuperação", description: "Quem deve comparecer para prova pendente", icon: ClipboardList },
     { href: `/hub/conselhos/${councilId}/fluxo/imprimir`, label: "Relatório de fluxo", description: "Fluxo por turma do conselho final", icon: BarChart3 },
-    { href: `/hub/conselhos/${councilId}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Provas pendentes e reprovados", icon: Megaphone },
+    { href: `/hub/conselhos/${councilId}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Situação de cada estudante", icon: Megaphone },
     { href: `/hub/conselhos/${councilId}/divulgacao-professores/imprimir`, label: "Divulgação professores", description: "Pendências por turma e disciplina", icon: GraduationCap },
     { href: `/hub/conselhos/${councilId}/ajustes/imprimir`, label: "Relatório de ajustes", description: "Decisões por disciplina do conselho", icon: ClipboardList },
   ];
@@ -197,10 +259,16 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
       {cards.length > 0 && (
         <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           {cards.map((card) => (
-            <div key={card.label} className="rounded-xl border bg-white p-4 shadow-sm dark:bg-card">
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => { setCardSearch(""); setActiveCard(card.key); }}
+              className="rounded-xl border bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-card"
+            >
               <p className="text-2xl font-bold tabular-nums">{card.value}</p>
               <p className="text-sm text-muted-foreground">{card.label}</p>
-            </div>
+              <span className="mt-2 block text-xs font-medium text-muted-foreground">Ver alunos</span>
+            </button>
           ))}
         </div>
       )}
@@ -257,6 +325,73 @@ export function ClosingCouncilOverview({ data, councilId }: { data: CouncilPageD
           </div>
         )}
       </section>
+
+      <Dialog open={activeCard !== null} onOpenChange={(open) => { if (!open) { setActiveCard(null); setCardSearch(""); } }}>
+        <DialogContent className="grid max-h-[85vh] grid-rows-[auto_auto_minmax(0,1fr)] sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{activeCardMeta?.label}</DialogTitle>
+            <DialogDescription>
+              {cardStudents.length} {cardStudents.length === 1 ? "estudante" : "estudantes"}. {activeCardMeta?.description}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input value={cardSearch} onChange={(event) => setCardSearch(event.target.value)} placeholder="Buscar por nome, matrícula, turma ou disciplina" className="pl-9" />
+          </div>
+          <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
+            {cardGroups.map((group) => (
+              <section key={group.classId}>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">{group.className}</h3>
+                  <span className="text-xs text-muted-foreground tabular-nums">{group.students.length}</span>
+                </div>
+                <div className="space-y-2">
+                  {group.students.map((student) => {
+                    const evaluation = student.closingEvaluation;
+                    const failed = evaluation?.failedSubjects ?? [];
+                    const pending = evaluation?.pendingExamSubjects ?? [];
+                    const showStatus = activeCard === "not_approved" || activeCard === "for_deliberation";
+                    return (
+                      <article key={student.enrollmentId} className="rounded-xl border bg-muted/20 p-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-medium">{student.name}</p>
+                            <p className="mt-0.5 text-sm text-muted-foreground">Matrícula {student.enrollmentNumber}</p>
+                          </div>
+                          <Button variant="ghost" size="sm" asChild className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
+                            <Link href={`/hub/conselhos/${councilId}/turmas/${student.classId}`}>Abrir turma<ArrowUpRight className="h-3.5 w-3.5" /></Link>
+                          </Button>
+                        </div>
+                        {showStatus && evaluation && (
+                          <p className="mt-2 text-sm font-medium">{closingStatusLabel(evaluation.status as ClosingCouncilStatus, evaluation.gradeLevel)}</p>
+                        )}
+                        {evaluation?.reasonLabel && activeCard !== "approved" && (
+                          <p className="mt-1 text-sm text-muted-foreground">{evaluation.reasonLabel}</p>
+                        )}
+                        {failed.length > 0 && (
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            <span className="font-medium text-foreground">Reprovadas:</span> {failed.map((subject) => shortSubjectName(subject.subjectName)).join(", ")}
+                          </p>
+                        )}
+                        {pending.length > 0 && (
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            <span className="font-medium text-foreground">Provas pendentes:</span> {pending.map((subject) => shortSubjectName(subject.subjectName)).join(", ")}
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+            {visibleCardStudents.length === 0 && (
+              <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+                {cardStudents.length === 0 ? activeCardMeta?.empty : "Nenhum estudante encontrado."}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {data.imports.length > 0 && (
         <section className="mt-6 rounded-2xl border bg-white p-5 dark:bg-card">

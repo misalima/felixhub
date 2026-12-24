@@ -70,7 +70,9 @@ describe("conselho final", () => {
     }), { considerFormativeItineraries: true });
     expect(pending.status).toBe("pending_decision");
     expect(pending.pendingExamSubjects.map((item) => item.subjectId)).toEqual(["prat"]);
-    expect(planLonePendingSubjectApprovals([{ enrollmentId: "a", name: "Ana", evaluation: pending }]).approved).toHaveLength(1);
+    expect(planLonePendingSubjectApprovals([{ enrollmentId: "a", name: "Ana", evaluation: pending }]).approved).toEqual([
+      { enrollmentId: "a", studentName: "Ana", subjects: [{ subjectId: "prat", subjectName: "PRÁTICAS DE LGG E CHS NO TERRITÓRIO" }] },
+    ]);
 
     const approved = evaluateClosingStudent(student({
       gradeLevel: 3,
@@ -332,8 +334,21 @@ describe("conselho final", () => {
       { enrollmentId: "out", name: "Fábio", evaluation: dropout },
       { enrollmentId: "exam", name: "Gabi", evaluation: markedPending },
     ]);
-    expect(plan.approved.map((item) => `${item.studentName}:${item.subjectId}`)).toEqual(["Ana:r0", "Bruno:f0", "Gabi:r0"]);
-    expect(plan.skippedReprove.map((item) => `${item.studentName}:${item.subjectId}`)).toEqual(["Carla:f0"]);
+    expect(plan.approved.map((item) => `${item.studentName}:${item.subjects.map((subject) => subject.subjectId).join(",")}`)).toEqual(["Ana:r0", "Bruno:f0", "Gabi:r0"]);
+    expect(plan.skippedReprove.map((item) => `${item.studentName}:${item.subjects.map((subject) => subject.subjectId).join(",")}`)).toEqual(["Carla:f0"]);
+
+    const twoPlan = planLonePendingSubjectApprovals([
+      { enrollmentId: "two", name: "Diego", evaluation: twoPending },
+      { enrollmentId: "pending", name: "Ana", evaluation: pending },
+      { enrollmentId: "mixed", name: "Helena", evaluation: evaluateClosingStudent(student({
+        gradeLevel: 3,
+        results: [...subject("mat", 28), ...recoverySubjects(2)],
+        failedSubjectIds: ["r0"],
+      })) },
+    ], 2);
+    expect(twoPlan.approved.map((item) => `${item.studentName}:${item.subjects.map((subject) => subject.subjectId).join(",")}`)).toEqual(["Diego:r0,r1"]);
+    expect(twoPlan.skippedReprove.map((item) => item.studentName)).toEqual(["Helena"]);
+    expect(planLonePendingSubjectApprovals([{ enrollmentId: "two", name: "Diego", evaluation: twoPending }], 1).approved).toHaveLength(0);
 
     const applied = approveLonePendingSubject({
       gradeAdjustmentSubjectIds: [],
