@@ -29,7 +29,10 @@ import {
   planLonePendingSubjectApprovals,
   summarizeClosingCouncil,
   type LonePendingSubjectAction,
+  type PendingSubjectCount,
 } from "@/lib/class-council/closingCouncil";
+
+const PENDING_SUBJECT_COUNTS: PendingSubjectCount[] = [1, 2, 3];
 import { classStatusBadgeClass, classStatusLabel, shortSubjectName } from "@/lib/class-council/presentation";
 import { createStudentAutosave, type StudentDraft } from "@/lib/class-council/studentAutosave";
 import { shouldAutoMarkAsDiscussed } from "@/lib/class-council/studentRecord";
@@ -98,6 +101,7 @@ export function ClosingClassWorkspace({
   const [applyingLonePending, setApplyingLonePending] = useState(false);
   const [lonePendingConfirmOpen, setLonePendingConfirmOpen] = useState(false);
   const [lonePendingSelectedIds, setLonePendingSelectedIds] = useState<Set<string>>(() => new Set());
+  const [lonePendingSubjectCount, setLonePendingSubjectCount] = useState<PendingSubjectCount>(1);
   const lonePendingSelectedIdsRef = useRef(lonePendingSelectedIds);
 
   useEffect(() => { setStartDialogOpen(initialData.class.status === "not_started"); }, [initialData.class.id, initialData.class.status]);
@@ -132,14 +136,21 @@ export function ClosingClassWorkspace({
   }, [considerItineraries, drafts, gradeLevel, initialData.students]);
 
   const summary = useMemo(() => summarizeClosingCouncil([...evaluations.values()]), [evaluations]);
-  const lonePendingPlan = useMemo(() => planLonePendingSubjectApprovals(
-    initialData.students.map((student) => ({
-      enrollmentId: student.enrollmentId,
-      name: student.name,
-      evaluation: evaluations.get(student.enrollmentId)!,
-    })).filter((item) => item.evaluation),
-  ), [evaluations, initialData.students]);
-  const lonePendingActionCount = lonePendingPlan.approved.length + lonePendingPlan.skippedReprove.length;
+  const lonePendingStudents = useMemo(() => initialData.students.map((student) => ({
+    enrollmentId: student.enrollmentId,
+    name: student.name,
+    evaluation: evaluations.get(student.enrollmentId)!,
+  })).filter((item) => item.evaluation), [evaluations, initialData.students]);
+  const lonePendingPlans = useMemo(() => ({
+    1: planLonePendingSubjectApprovals(lonePendingStudents, 1),
+    2: planLonePendingSubjectApprovals(lonePendingStudents, 2),
+    3: planLonePendingSubjectApprovals(lonePendingStudents, 3),
+  }), [lonePendingStudents]);
+  const lonePendingPlan = lonePendingPlans[lonePendingSubjectCount];
+  const lonePendingActionCount = PENDING_SUBJECT_COUNTS.reduce((total, count) => (
+    total + lonePendingPlans[count].approved.length + lonePendingPlans[count].skippedReprove.length
+  ), 0);
+  const lonePendingApprovedCount = PENDING_SUBJECT_COUNTS.reduce((total, count) => total + lonePendingPlans[count].approved.length, 0);
   const lonePendingPlanRef = useRef(lonePendingPlan);
   lonePendingPlanRef.current = lonePendingPlan;
   lonePendingSelectedIdsRef.current = lonePendingSelectedIds;
@@ -205,14 +216,59 @@ export function ClosingClassWorkspace({
       () => draftsRef.current[enrollmentId],
       (patch) => councilFetch(`/api/class-councils/${councilId}/classes/${classId}/students/${enrollmentId}`, { method: "PATCH", body: JSON.stringify(patch) }),
       (state) => setSaveState((current) => ({ ...current, [enrollmentId]: state })),
-    );
-  }, [autosave, classId, councilId, initialData.readOnly]);
+    ).then((saved) => {
+      const draft = draftsRef.current[enrollmentId];
+      if (!saved || !draft) return saved;
+      patchWorkspace?.((current) => ({
+        ...current,
+        students: current.students.map((student) => student.enrollmentId === enrollmentId ? {
+          ...student,
+          discussed: draft.discussed,
+          attendanceSituation: draft.attendanceSituation,
+          finalResultOverride: draft.finalResultOverride,
+          nextYearNotes: draft.nextYearNotes,
+          gradeAdjustmentSubjectIds: [...draft.gradeAdjustmentSubjectIds],
+          allowFinalExamSubjectIds: [...draft.allowFinalExamSubjectIds],
+          failedSubjectIds: [...draft.failedSubjectIds],
+        } : student),
+      }));
+      return saved;
+    });
+  }, [autosave, classId, councilId, initialData.readOnly, patchWorkspace]);
+
+  const flushPendingSaves = useCallback(async () => {
+    const pendingIds = Object.entries(draftsRef.current)
+      .filter(([id, draft]) => autosave.hasPending(id, draft))
+      .map(([id]) => id);
+    if (pendingIds.length === 0) return true;
+    const results = await Promise.all(pendingIds.map((id) => saveStudent(id)));
+    return results.every(Boolean);
+  }, [autosave, saveStudent]);
 
   useEffect(() => {
     if (!activeId || !activeDraft || initialData.readOnly || !autosave.hasPending(activeId, activeDraft)) return;
     const timer = window.setTimeout(() => void saveStudent(activeId), 650);
     return () => window.clearTimeout(timer);
   }, [activeDraft, activeId, autosave, initialData.readOnly, saveStudent]);
+
+  const previousActiveIdRef = useRef(activeId);
+  useEffect(() => {
+    const previousId = previousActiveIdRef.current;
+    previousActiveIdRef.current = activeId;
+    if (!previousId || previousId === activeId || initialData.readOnly) return;
+    const draft = draftsRef.current[previousId];
+    if (!draft || !autosave.hasPending(previousId, draft)) return;
+    void saveStudent(previousId).then((saved) => {
+      if (!saved) toast.error("Não foi possível salvar o estudante anterior. Volte ao registro para tentar novamente.");
+    });
+  }, [activeId, autosave, initialData.readOnly, saveStudent]);
+
+  useEffect(() => () => {
+    if (initialData.readOnly) return;
+    for (const [id, draft] of Object.entries(draftsRef.current)) {
+      if (autosave.hasPending(id, draft)) void saveStudent(id);
+    }
+  }, [autosave, initialData.readOnly, saveStudent]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -282,11 +338,20 @@ export function ClosingClassWorkspace({
   }
 
   function openLonePendingConfirm() {
-    if (initialData.readOnly || applyingLonePending) return;
-    if (lonePendingPlan.approved.length === 0 && lonePendingPlan.skippedReprove.length === 0) return;
+    if (initialData.readOnly || applyingLonePending || lonePendingActionCount === 0) return;
+    const initialCount = PENDING_SUBJECT_COUNTS.find((count) => (
+      lonePendingPlans[count].approved.length > 0 || lonePendingPlans[count].skippedReprove.length > 0
+    )) ?? 1;
     setActionError("");
-    setLonePendingSelectedIds(new Set(lonePendingPlan.approved.map((item) => item.enrollmentId)));
+    setLonePendingSubjectCount(initialCount);
+    setLonePendingSelectedIds(new Set(lonePendingPlans[initialCount].approved.map((item) => item.enrollmentId)));
     setLonePendingConfirmOpen(true);
+  }
+
+  function chooseLonePendingSubjectCount(count: PendingSubjectCount) {
+    if (applyingLonePending) return;
+    setLonePendingSubjectCount(count);
+    setLonePendingSelectedIds(new Set(lonePendingPlans[count].approved.map((item) => item.enrollmentId)));
   }
 
   function toggleLonePendingStudent(enrollmentId: string) {
@@ -314,7 +379,14 @@ export function ClosingClassWorkspace({
       for (const item of selected) {
         const current = next[item.enrollmentId];
         if (!current) continue;
-        const patch = approveLonePendingSubject(current, item.subjectId);
+        const patch = item.subjects.reduce((draft, subject) => {
+          const approved = approveLonePendingSubject(draft, subject.subjectId);
+          return { ...draft, ...approved };
+        }, {
+          gradeAdjustmentSubjectIds: current.gradeAdjustmentSubjectIds,
+          allowFinalExamSubjectIds: current.allowFinalExamSubjectIds,
+          failedSubjectIds: current.failedSubjectIds,
+        });
         const draft = { ...current, ...patch, ...(shouldAutoMarkAsDiscussed(patch) ? { discussed: true } : {}) };
         next[item.enrollmentId] = draft;
         changedIds.push(item.enrollmentId);
@@ -344,13 +416,15 @@ export function ClosingClassWorkspace({
       }
       await reload();
       setLonePendingConfirmOpen(false);
+      const subjectWord = lonePendingSubjectCount === 1 ? "a disciplina pendente" : `as ${lonePendingSubjectCount} disciplinas pendentes`;
+      const marked = lonePendingSubjectCount === 1 ? "marcada" : "marcadas";
       toast.success(
         changedIds.length === 1
-          ? `1 estudante teve a disciplina única marcada como Aprovar.`
-          : `${changedIds.length} estudantes tiveram a disciplina única marcada como Aprovar.`,
+          ? `1 estudante teve ${subjectWord} ${marked} como Aprovar.`
+          : `${changedIds.length} estudantes tiveram ${subjectWord} ${marked} como Aprovar.`,
       );
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Falha ao aprovar a disciplina única.");
+      setActionError(error instanceof Error ? error.message : "Falha ao aprovar as disciplinas pendentes.");
     } finally {
       setApplyingLonePending(false);
     }
@@ -425,7 +499,7 @@ export function ClosingClassWorkspace({
     { href: `${base}/imprimir`, label: "Relatório de decisões", description: "Decisões do conselho final por estudante", icon: Printer },
     { href: `${base}/recuperacao/imprimir`, label: "Estudantes em recuperação", description: "Quem deve comparecer para prova pendente", icon: ClipboardList },
     { href: `${base}/fluxo/imprimir`, label: "Relatório de fluxo", description: "Aprovação no fluxo do conselho final", icon: BarChart3 },
-    { href: `${base}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Provas pendentes e reprovados", icon: Megaphone },
+    { href: `${base}/divulgacao/imprimir`, label: "Divulgação alunos", description: "Situação de cada estudante", icon: Megaphone },
     { href: `${base}/divulgacao-professores/imprimir`, label: "Divulgação professores", description: "Pendências por disciplina", icon: GraduationCap },
     { href: `${base}/ajustes/imprimir`, label: "Ajustes de nota", description: "Decisões por disciplina do conselho", icon: ClipboardList },
   ];
@@ -467,14 +541,39 @@ export function ClosingClassWorkspace({
       <Dialog open={lonePendingConfirmOpen} onOpenChange={(open) => { if (!applyingLonePending) setLonePendingConfirmOpen(open); }}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>Aprovar disciplina única?</DialogTitle>
+            <DialogTitle>Aprovar disciplinas pendentes?</DialogTitle>
             <DialogDescription>
-              Uma disciplina não reprova sozinha. Clique em um estudante para deixá-lo de fora. Quem já está com Reprovar permanece excluído deste ajuste.
+              A aprovação vale só para estudantes com exatamente {lonePendingSubjectCount === 1 ? "1 disciplina pendente" : `${lonePendingSubjectCount} disciplinas pendentes`}. Clique em um estudante para deixá-lo de fora. Quem já tem alguma dessas disciplinas marcada como Reprovar permanece excluído deste ajuste.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
+            <div role="radiogroup" aria-label="Quantidade de disciplinas pendentes" className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+              {PENDING_SUBJECT_COUNTS.map((count) => {
+                const selected = lonePendingSubjectCount === count;
+                const available = lonePendingPlans[count].approved.length;
+                return (
+                  <button
+                    key={count}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={applyingLonePending}
+                    onClick={() => chooseLonePendingSubjectCount(count)}
+                    className={`rounded-md px-2 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 ${
+                      selected
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                    }`}
+                  >
+                    <span className="block">{count} {count === 1 ? "disciplina" : "disciplinas"}</span>
+                    <span className="block text-[11px] font-normal tabular-nums text-muted-foreground">{available}</span>
+                  </button>
+                );
+              })}
+            </div>
             <LonePendingSelectableList
               items={lonePendingPlan.approved}
+              subjectCount={lonePendingSubjectCount}
               selectedIds={lonePendingSelectedIds}
               disabled={applyingLonePending}
               onToggle={toggleLonePendingStudent}
@@ -499,7 +598,21 @@ export function ClosingClassWorkspace({
 
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Button variant="ghost" asChild className="mb-2 -ml-3"><Link href={`/hub/conselhos/${councilId}`}><ArrowLeft className="h-4 w-4" />Voltar ao conselho</Link></Button>
+          <Button
+            variant="ghost"
+            className="mb-2 -ml-3"
+            onClick={() => {
+              void flushPendingSaves().then((saved) => {
+                if (!saved) {
+                  toast.error("Não foi possível salvar todas as decisões. Tente novamente antes de sair.");
+                  return;
+                }
+                router.push(`/hub/conselhos/${councilId}`);
+              });
+            }}
+          >
+            <ArrowLeft className="h-4 w-4" />Voltar ao conselho
+          </Button>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold">Turma {initialData.class.display_name}</h1>
             <Badge variant="secondary" className={classStatusBadgeClass(initialData.class.status)}>{classStatusLabel(initialData.class.status)}</Badge>
@@ -531,22 +644,30 @@ export function ClosingClassWorkspace({
               onClick={openLonePendingConfirm}
               disabled={applyingLonePending || hasPendingSaves || lonePendingActionCount === 0}
               title={lonePendingActionCount === 0
-                ? "Nenhum estudante desta turma tem apenas uma disciplina pendente."
-                : "Revisar e confirmar quem terá a disciplina única marcada como Aprovar."}
-              className={lonePendingPlan.approved.length > 0 ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-950/70" : ""}
+                ? "Nenhum estudante desta turma tem 1, 2 ou 3 disciplinas pendentes."
+                : "Escolher 1, 2 ou 3 disciplinas pendentes e confirmar quem terá essas disciplinas marcadas como Aprovar."}
+              className={lonePendingApprovedCount > 0 ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-950/70" : ""}
             >
               {applyingLonePending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-              Aprovar disciplina única
-              {lonePendingPlan.approved.length > 0 && (
+              Aprovar disciplinas
+              {lonePendingApprovedCount > 0 && (
                 <Badge variant="secondary" className="ml-0.5 bg-emerald-600 px-1.5 py-0 text-[11px] text-white tabular-nums">
-                  {lonePendingPlan.approved.length}
+                  {lonePendingApprovedCount}
                 </Badge>
               )}
             </Button>
           )}
           {!initialData.readOnly && <Button onClick={() => setCompletionDialogOpen(true)} disabled={completing || hasPendingSaves}><CheckCircle2 className="h-4 w-4" />Concluir turma</Button>}
           {initialData.class.status === "completed" && initialData.council.status !== "completed" && <Button variant="outline" onClick={() => void reopenClass()} disabled={reopening}><RotateCcw className="h-4 w-4" />Reabrir turma</Button>}
-          {initialData.class.status === "completed" && initialData.nextClass && <Button onClick={() => router.push(`/hub/conselhos/${councilId}/turmas/${initialData.nextClass!.id}`)}><ArrowRight className="h-4 w-4" />Próxima turma</Button>}
+          {initialData.class.status === "completed" && initialData.nextClass && <Button onClick={() => {
+            void flushPendingSaves().then((saved) => {
+              if (!saved) {
+                toast.error("Não foi possível salvar todas as decisões. Tente novamente antes de sair.");
+                return;
+              }
+              router.push(`/hub/conselhos/${councilId}/turmas/${initialData.nextClass!.id}`);
+            });
+          }}><ArrowRight className="h-4 w-4" />Próxima turma</Button>}
         </div>
       </div>
 
@@ -710,13 +831,19 @@ export function ClosingClassWorkspace({
   );
 }
 
+function pendingSubjectLabels(item: LonePendingSubjectAction) {
+  return item.subjects.map((subject) => shortSubjectName(subject.subjectName)).join(", ");
+}
+
 function LonePendingSelectableList({
   items,
+  subjectCount,
   selectedIds,
   disabled,
   onToggle,
 }: {
   items: LonePendingSubjectAction[];
+  subjectCount: PendingSubjectCount;
   selectedIds: Set<string>;
   disabled: boolean;
   onToggle: (enrollmentId: string) => void;
@@ -729,7 +856,9 @@ function LonePendingSelectableList({
         <p className="text-xs tabular-nums text-muted-foreground">{selectedCount} de {items.length}</p>
       </div>
       {items.length === 0 ? (
-        <p className="rounded-lg border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">Nenhum estudante com disciplina única pendente para aprovar.</p>
+        <p className="rounded-lg border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
+          Nenhum estudante com exatamente {subjectCount === 1 ? "1 disciplina pendente" : `${subjectCount} disciplinas pendentes`} para aprovar.
+        </p>
       ) : (
         <ul className="max-h-52 overflow-y-auto rounded-lg border border-emerald-200 dark:border-emerald-900">
           {items.map((item) => {
@@ -757,9 +886,11 @@ function LonePendingSelectableList({
                   >
                     {selected && <Check className="size-3" strokeWidth={3} />}
                   </span>
-                  <span className={`min-w-0 flex-1 truncate text-sm font-medium ${selected ? "text-foreground" : ""}`}>{item.studentName}</span>
-                  <span className={`shrink-0 text-xs font-medium ${selected ? "text-emerald-800 dark:text-emerald-200" : "text-muted-foreground"}`}>
-                    {shortSubjectName(item.subjectName)}
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate text-sm font-medium ${selected ? "text-foreground" : ""}`}>{item.studentName}</span>
+                    <span className={`block text-xs font-medium ${selected ? "text-emerald-800 dark:text-emerald-200" : "text-muted-foreground"}`}>
+                      {pendingSubjectLabels(item)}
+                    </span>
                   </span>
                 </button>
               </li>
@@ -781,9 +912,9 @@ function LonePendingLockedList({ items }: { items: LonePendingSubjectAction[] })
       </div>
       <ul className="max-h-40 overflow-y-auto rounded-lg border border-rose-200 bg-rose-50/50 dark:border-rose-900 dark:bg-rose-950/20">
         {items.map((item) => (
-          <li key={item.enrollmentId} className="flex items-center justify-between gap-3 border-b px-3 py-2.5 text-sm last:border-b-0">
-            <span className="min-w-0 truncate font-medium text-rose-950/80 dark:text-rose-100">{item.studentName}</span>
-            <span className="shrink-0 text-xs font-medium text-rose-800 dark:text-rose-200">{shortSubjectName(item.subjectName)}</span>
+          <li key={item.enrollmentId} className="border-b px-3 py-2.5 text-sm last:border-b-0">
+            <span className="block truncate font-medium text-rose-950/80 dark:text-rose-100">{item.studentName}</span>
+            <span className="block text-xs font-medium text-rose-800 dark:text-rose-200">{pendingSubjectLabels(item)}</span>
           </li>
         ))}
       </ul>

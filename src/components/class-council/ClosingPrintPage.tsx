@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { AlertCircle, Loader2 } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CouncilPrintShell } from "@/components/class-council/CouncilPrintDocuments";
 import {
   ClosingCouncilPrintDocument,
@@ -73,15 +74,33 @@ export function ClosingOverviewPrint({
   onCompactChange: (compact: boolean) => void;
 }) {
   const [groupBy, setGroupBy] = useState<ClosingAdjustmentsGroupBy>("class");
+  const [pageBreakByClass, setPageBreakByClass] = useState(true);
+  const toolbarExtra = report === "adjustments"
+    ? <AdjustmentGroupingToggle groupBy={groupBy} onChange={setGroupBy} />
+    : report === "disclosure" && data.classes.length > 1
+      ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm shadow-xs">
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+            <Checkbox checked={pageBreakByClass} onCheckedChange={(value) => setPageBreakByClass(value === true)} />
+            1 turma por página
+          </label>
+        </div>
+      )
+      : undefined;
   return (
     <CouncilPrintShell
       backHref={backHref}
       documentTitle={`Conselho final ${data.council.school_year}`}
       compact={compact}
       onCompactChange={onCompactChange}
-      toolbarExtra={report === "adjustments" ? <AdjustmentGroupingToggle groupBy={groupBy} onChange={setGroupBy} /> : undefined}
+      toolbarExtra={toolbarExtra}
     >
-      <ClosingCouncilPrintDocument data={closingPrintDataFromOverview(data)} report={report} adjustmentGroupBy={groupBy} />
+      <ClosingCouncilPrintDocument
+        data={closingPrintDataFromOverview(data)}
+        report={report}
+        adjustmentGroupBy={groupBy}
+        pageBreakByClass={report === "disclosure" && pageBreakByClass}
+      />
     </CouncilPrintShell>
   );
 }

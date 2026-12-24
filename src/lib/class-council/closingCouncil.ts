@@ -192,11 +192,12 @@ export function approveDecidableSubjects(
   };
 }
 
+export type PendingSubjectCount = 1 | 2 | 3;
+
 export type LonePendingSubjectAction = {
   enrollmentId: string;
   studentName: string;
-  subjectId: string;
-  subjectName: string;
+  subjects: Array<{ subjectId: string; subjectName: string }>;
 };
 
 export type LonePendingSubjectPlan = {
@@ -227,6 +228,7 @@ export function approveLonePendingSubject(
 
 export function planLonePendingSubjectApprovals(
   students: ReadonlyArray<{ enrollmentId: string; name: string; evaluation: ClosingStudentEvaluation }>,
+  subjectCount: PendingSubjectCount = 1,
 ): LonePendingSubjectPlan {
   const approved: LonePendingSubjectAction[] = [];
   const skippedReprove: LonePendingSubjectAction[] = [];
@@ -235,20 +237,20 @@ export function planLonePendingSubjectApprovals(
     if (evaluation.status === "dropout" || evaluation.status === "transferred" || evaluation.status === "failed_attendance") {
       continue;
     }
-    const unresolved = unresolvedClosingSubjects(evaluation);
-    if (unresolved.length !== 1) continue;
-    const subject = unresolved[0];
+    const unresolved = unresolvedClosingSubjects(evaluation)
+      .slice()
+      .sort((a, b) => a.subjectName.localeCompare(b.subjectName, "pt-BR"));
+    if (unresolved.length !== subjectCount) continue;
+    if (unresolved.some((subject) => !subject.canDecide)) continue;
     const row = {
       enrollmentId: student.enrollmentId,
       studentName: student.name,
-      subjectId: subject.subjectId,
-      subjectName: subject.subjectName,
+      subjects: unresolved.map((subject) => ({ subjectId: subject.subjectId, subjectName: subject.subjectName })),
     };
-    if (subject.decision === "failed") {
+    if (unresolved.some((subject) => subject.decision === "failed")) {
       skippedReprove.push(row);
       continue;
     }
-    if (!subject.canDecide) continue;
     approved.push(row);
   }
   const byName = (a: LonePendingSubjectAction, b: LonePendingSubjectAction) => a.studentName.localeCompare(b.studentName, "pt-BR");
