@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CouncilFetchError, councilFetch } from "@/lib/class-council/client";
 import type { CouncilPageData } from "@/services/server/classCouncilService";
+import type { ClosingMonitoringResponse } from "@/types/closing-monitoring";
 
 const COUNCIL_CACHE_TIME = 30 * 60 * 1000;
 
@@ -17,6 +18,7 @@ export const classCouncilQueryKeys = {
   council: (councilId: string) => [...classCouncilQueryKeys.all, "detail", councilId] as const,
   overview: (councilId: string) => [...classCouncilQueryKeys.council(councilId), "overview"] as const,
   workspace: (councilId: string, classId: string) => [...classCouncilQueryKeys.council(councilId), "class", classId] as const,
+  monitoring: (councilId: string) => [...classCouncilQueryKeys.council(councilId), "monitoring"] as const,
 };
 
 export function useClassCouncils<T>() {
@@ -43,6 +45,16 @@ export function useClassCouncilWorkspace<T>(councilId: string, classId: string) 
     queryKey: classCouncilQueryKeys.workspace(councilId, classId),
     queryFn: ({ signal }) => councilFetch<T>(`/api/class-councils/${councilId}/classes/${classId}`, { signal }),
     enabled: Boolean(councilId && classId),
+    gcTime: COUNCIL_CACHE_TIME,
+    retry: shouldRetryCouncilQuery,
+  });
+}
+
+export function useClosingMonitoring(councilId: string) {
+  return useQuery({
+    queryKey: classCouncilQueryKeys.monitoring(councilId),
+    queryFn: ({ signal }) => councilFetch<ClosingMonitoringResponse>(`/api/class-councils/${councilId}/monitoring`, { signal }),
+    enabled: Boolean(councilId),
     gcTime: COUNCIL_CACHE_TIME,
     retry: shouldRetryCouncilQuery,
   });
